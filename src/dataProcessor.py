@@ -177,20 +177,22 @@ def create_demands_list(orders_df):
     except Exception as e:
         raise Exception(f"Failed to create demands list: {str(e)}")
     
-def create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df):
+def create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df, parameters_df):
     """
     Combine all input data into a single DataFrame for optimization model.
     
     Merges demands list with service times, stop charges, and time windows.
+    Includes the depot as a row with appropriate values.
     
     Args:
         orders_df: DataFrame with order information
         service_times_df: DataFrame with service times
         stop_charges_df: DataFrame with stop charges
         time_windows_df: DataFrame with time windows
+        parameters_df: DataFrame with model parameters (contains Depot location)
         
     Returns:
-        DataFrame with combined input data for optimization, including per-destination order ids
+        DataFrame with combined input data for optimization, including depot and per-destination order ids
     """
     try:
         # Create demands list from orders
@@ -225,8 +227,39 @@ def create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_w
         )
         inputs_df = inputs_df.merge(order_ids_df, on='DestCityStateZip', how='left')
         
+        # Add depot row
+        params = dict(zip(
+            parameters_df['Parameter'].str.strip(),
+            parameters_df['Value']
+        ))
+        depot_location = str(params.get('Depot', '')).strip()
         
-        print(f"Created inputs dataframe with {len(inputs_df)} rows")
+        if depot_location:
+            # Calculate max time window
+            max_b = inputs_df['b'].max() if 'b' in inputs_df.columns and not inputs_df['b'].isna().all() else 24
+            max_time_window = max_b * 100
+            
+            depot_row = pd.DataFrame([{
+                'DestCityStateZip': depot_location,
+                'CityNameDest': None,
+                'StateCodeDest': None,
+                'PostalCodeDest': None,
+                'LatitudeDest': None,
+                'LongitudeDest': None,
+                'TotalDemandWeight': 0,
+                'TotalDemandHandlingUnits': 0,
+                'TotalDemandPieces': 0,
+                'ServiceTimes': 0,
+                'Stop Charge': 0,
+                'a': 0,
+                'b': max_time_window,
+                'OrderIds': []
+            }])
+            
+            # Concatenate depot row at the beginning
+            inputs_df = pd.concat([depot_row, inputs_df], ignore_index=True)
+        
+        print(f"Created inputs dataframe with {len(inputs_df)} rows (including depot)")
         return inputs_df
         
     except Exception as e:

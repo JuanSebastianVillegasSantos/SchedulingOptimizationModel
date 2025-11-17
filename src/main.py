@@ -207,11 +207,14 @@ def create_inputs_of_model():
         service_times_df = read_service_times_from_excel(excel_file_path)
         stop_charges_df = read_stop_charges_from_excel(excel_file_path)
         time_windows_df = read_time_windows_from_excel(excel_file_path)
+        parameters_df = read_parameters_model(excel_file_path)
 
         if orders_df is None or service_times_df is None or stop_charges_df is None or time_windows_df is None:
             raise Exception("One or more input dataframes could not be loaded.")
+        if parameters_df is None:
+            raise Exception("Parameters dataframe could not be loaded.")
 
-        inputs_df = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df)
+        inputs_df = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df, parameters_df)
 
         print("\n" + "="*50)
         print("INPUTS DATAFRAME SUCCESSFULLY CREATED")
@@ -328,7 +331,7 @@ def run_optimization():
 
         # Create model inputs dataframe
         print("\nCreating model inputs...")
-        model_inputs = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df)
+        model_inputs = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df, parameters_df)
 
         print("\n" + "="*50)
         print("MODEL INPUTS READY")
@@ -336,6 +339,8 @@ def run_optimization():
         print(f"Model inputs shape: {model_inputs.shape}")
         print(f"Parameters shape: {parameters_df.shape}")
         print(f"Distances shape: {distances_df.shape}")
+        print("\nModel Inputs DataFrame:")
+        print(model_inputs)
 
         # Initialize and run ACO solver
         print("\nInitializing ACO solver...")

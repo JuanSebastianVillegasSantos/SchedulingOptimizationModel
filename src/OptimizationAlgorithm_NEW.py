@@ -113,18 +113,9 @@ class CapacitatedTimeWindowACO:
         np.fill_diagonal(self.cost_matrix, 0)
         np.fill_diagonal(self.time_matrix, 0)
         
-        # Create keys for distances dataframe matching
-        self.distances_df['OriginKey'] = (
-            self.distances_df['OriginCity'].astype(str) + ', ' +
-            self.distances_df['OriginState'].astype(str) + ' ' +
-            self.distances_df['OriginZip'].astype(str)
-        ).str.strip()
-        
-        self.distances_df['DestKey'] = (
-            self.distances_df['DestinationCity'].astype(str) + ', ' +
-            self.distances_df['DestinationState'].astype(str) + ' ' +
-            self.distances_df['DestinationZip'].astype(str)
-        ).str.strip()
+        # Use existing Origin and Destination columns from distances dataframe
+        self.distances_df['OriginKey'] = self.distances_df['Origin'].astype(str).str.strip()
+        self.distances_df['DestKey'] = self.distances_df['Destination'].astype(str).str.strip()
         
         # Calculate cost = Distance * LinehaulPerMile
         self.distances_df['Cost'] = (
@@ -149,12 +140,8 @@ class CapacitatedTimeWindowACO:
         self.service_times = np.zeros(self.n_locations)
         self.stop_charges = np.zeros(self.n_locations)
         
-        # Set depot defaults
-        self.time_windows[self.depot_idx] = [0, 24]
-        self.service_times[self.depot_idx] = 0
-        self.stop_charges[self.depot_idx] = 0
-        
-        # Fill from model_inputs
+        # Fill from model_inputs (including depot)
+        depot_found = False
         for _, row in self.model_inputs.iterrows():
             loc = row['DestCityStateZip']
             if loc in self.loc_to_idx:
@@ -165,6 +152,12 @@ class CapacitatedTimeWindowACO:
                 ]
                 self.service_times[idx] = row.get('ServiceTimes', 1.0) if not pd.isna(row.get('ServiceTimes')) else 1.0
                 self.stop_charges[idx] = row.get('Stop Charge', 0) if not pd.isna(row.get('Stop Charge')) else 0
+                
+                if loc == self.depot:
+                    depot_found = True
+        
+        if not depot_found:
+            raise ValueError(f"Depot location '{self.depot}' not found in model_inputs. Check that depot matches DestCityStateZip format exactly.")
         
         print(f"  ✓ Locations: {self.n_locations}")
         print(f"  ✓ Cost/time pairs matched: {matched}")
@@ -174,14 +167,11 @@ class CapacitatedTimeWindowACO:
         unreachable = []
         for i, loc in enumerate(self.locations):
             if i != self.depot_idx and self.cost_matrix[self.depot_idx, i] >= 1e9:
-                unreachable.append(loc)
+                unreachable.append((loc, self.cost_matrix[self.depot_idx, i]))
         
         if unreachable:
-            print(f"  ⚠ WARNING: {len(unreachable)} locations unreachable from depot:")
-            for loc in unreachable[:5]:
-                print(f"      - {loc}")
-            if len(unreachable) > 5:
-                print(f"      ... and {len(unreachable)-5} more")
+            print(f"  ⚠ WARNING: {len(unreachable)} locations unreachable from depot")
+            print(f"      Total unreachable: {len(unreachable)} out of {self.n_locations - 1} customers")
     
     def _build_orders(self):
         """Build orders structure - each order is indivisible and assigned to one vehicle."""
@@ -289,174 +279,123 @@ class CapacitatedTimeWindowACO:
     
     def _construct_solution(self):
         """Construct a solution - assign all orders to vehicles."""
-        # Initialize solution structure
-        solution = {
-            'vehicle_routes': [],
-            'order_assignments': {}  # order_id -> vehicle_idx
-        }
+        # Track remaining orders by location
+        remaining_orders = {loc: list(orders) for loc, orders in self.orders_by_location.items()}
+        assigned_order_ids = set()
         
-        # Track unassigned orders
-        unassigned_orders = list(self.orders)
+        routes = []
+        total_cost = 0.0
         
-        # Construct routes for each vehicle
         for vehicle_idx in range(self.n_vehicles):
-            route = self._construct_vehicle_route(unassigned_orders, vehicle_idx)
-            solution['vehicle_routes'].append(route)
+            route = self._construct_vehicle_route(remaining_orders, vehicle_idx)
+            routes.append(route)
+            total_cost += route['distance']
             
             # Mark orders as assigned
             for order in route['orders']:
-                solution['order_assignments'][order['internal_id']] = vehicle_idx
-                if order in unassigned_orders:
-                    unassigned_orders.remove(order)
+                assigned_order_ids.add(order['internal_id'])
+                loc = order['location']
+                if order in remaining_orders.get(loc, []):
+                    remaining_orders[loc].remove(order)
             
             # Stop if all orders assigned
-            if len(unassigned_orders) == 0:
+            if all(len(orders) == 0 for orders in remaining_orders.values()):
                 break
         
-        return solution
+        return {'vehicle_routes': routes, 'total_cost': total_cost}
     
-    def _construct_vehicle_route(self, available_orders, vehicle_idx):
+    def _construct_vehicle_route(self, remaining_orders, vehicle_idx):
         """Construct a single vehicle route using ACO."""
         route = {
             'vehicle_id': vehicle_idx,
-            'sequence': [self.depot_idx],  # Start at depot
+            'stops': [],
             'orders': [],
-            'load': 0,
-            'time': self.time_windows[self.depot_idx, 0]  # Start time
+            'load': 0.0,
+            'distance': 0.0
         }
         
-        current_location = self.depot_idx
-        current_time = route['time']
+        current_idx = self.depot_idx
+        current_time = self.time_windows[self.depot_idx, 0]
         remaining_capacity = self.vehicle_capacity
         
         # Build route
         while True:
-            # Get feasible orders
-            candidates = self._get_feasible_orders(
-                available_orders,
-                current_location,
-                current_time,
-                remaining_capacity
-            )
+            # Build candidate list
+            candidates = []
+            for dest_loc, orders in remaining_orders.items():
+                if not orders:
+                    continue
+                dest_idx = self.loc_to_idx.get(dest_loc)
+                if dest_idx is None or dest_idx == self.depot_idx:
+                    continue
+                
+                travel_cost = self.cost_matrix[current_idx, dest_idx]
+                if travel_cost >= 1e9:
+                    continue
+                
+                travel_time = self.time_matrix[current_idx, dest_idx]
+                arrival = current_time + travel_time
+                window_end = self.time_windows[dest_idx, 1]
+                
+                if arrival > window_end:
+                    continue
+                
+                for order in orders:
+                    if order['weight'] <= remaining_capacity:
+                        candidates.append((dest_loc, dest_idx, order, travel_cost, arrival))
             
             if not candidates:
                 break
             
-            # Select next order using ACO
-            selected_order = self._select_order(candidates, current_location)
+            # Score with pheromone and heuristic
+            scores = []
+            for dest_loc, dest_idx, order, travel_cost, arrival in candidates:
+                tau = self.pheromones[current_idx, dest_idx] ** self.alpha
+                eta = (1.0 / (travel_cost + 1.0)) ** self.beta
+                scores.append(tau * eta)
+            
+            total_score = sum(scores)
+            if total_score <= 0:
+                choice = random.randrange(len(candidates))
+            else:
+                probs = [s / total_score for s in scores]
+                r = random.random()
+                cum = 0.0
+                choice = 0
+                for idx, p in enumerate(probs):
+                    cum += p
+                    if r <= cum:
+                        choice = idx
+                        break
+            
+            dest_loc, dest_idx, order, travel_cost, arrival = candidates[choice]
             
             # Add order to route
-            route['orders'].append(selected_order)
-            route['load'] += selected_order['weight']
+            route['orders'].append(order)
+            route['load'] += order['weight']
+            route['distance'] += travel_cost
             
-            # Update location and time
-            next_location = selected_order['location_idx']
+            # Update state
+            arrival_time = max(arrival, self.time_windows[dest_idx, 0])
+            service_time = self.service_times[dest_idx]
+            departure_time = arrival_time + service_time
             
-            # Only add to sequence if visiting new location
-            if next_location not in route['sequence']:
-                route['sequence'].append(next_location)
-            
-            # Update time: travel + service
-            travel_time = self.time_matrix[current_location, next_location]
-            arrival_time = current_time + travel_time
-            
-            # Wait if arriving before time window opens
-            start_service = max(arrival_time, self.time_windows[next_location, 0])
-            departure_time = start_service + self.service_times[next_location]
-            
-            current_location = next_location
+            current_idx = dest_idx
             current_time = departure_time
-            remaining_capacity -= selected_order['weight']
+            remaining_capacity -= order['weight']
         
         return route
     
-    def _get_feasible_orders(self, available_orders, current_location, current_time, remaining_capacity):
-        """Get list of feasible orders from current state."""
-        feasible = []
-        
-        for order in available_orders:
-            # Check capacity
-            if order['weight'] > remaining_capacity:
-                continue
-            
-            dest_idx = order['location_idx']
-            
-            # Check if location is reachable
-            if self.cost_matrix[current_location, dest_idx] >= 1e9:
-                continue
-            
-            # Check time window
-            travel_time = self.time_matrix[current_location, dest_idx]
-            arrival_time = current_time + travel_time
-            
-            # Can we arrive before window closes?
-            if arrival_time <= self.time_windows[dest_idx, 1]:
-                feasible.append(order)
-        
-        return feasible
-    
-    def _select_order(self, candidates, current_location):
-        """Select order using ACO probability."""
-        if len(candidates) == 1:
-            return candidates[0]
-        
-        # Calculate attractiveness for each candidate
-        scores = []
-        for order in candidates:
-            dest_idx = order['location_idx']
-            
-            # Pheromone component
-            tau = self.pheromones[current_location, dest_idx] ** self.alpha
-            
-            # Heuristic component (prefer closer, cheaper)
-            cost = self.cost_matrix[current_location, dest_idx]
-            eta = (1.0 / (cost + 1)) ** self.beta
-            
-            score = tau * eta
-            scores.append(score)
-        
-        # Normalize to probabilities
-        total_score = sum(scores)
-        if total_score == 0:
-            return random.choice(candidates)
-        
-        probabilities = [s / total_score for s in scores]
-        
-        # Roulette wheel selection
-        r = random.random()
-        cumulative = 0
-        for idx, prob in enumerate(probabilities):
-            cumulative += prob
-            if r <= cumulative:
-                return candidates[idx]
-        
-        return candidates[-1]
-    
     def _evaluate_solution(self, solution):
         """Calculate total cost of solution."""
-        total_cost = 0
-        
-        for route in solution['vehicle_routes']:
-            # Travel costs
-            sequence = route['sequence']
-            for i in range(len(sequence) - 1):
-                from_idx = sequence[i]
-                to_idx = sequence[i + 1]
-                total_cost += self.cost_matrix[from_idx, to_idx]
-            
-            # Stop charges (for non-depot stops)
-            for loc_idx in sequence:
-                if loc_idx != self.depot_idx:
-                    total_cost += self.stop_charges[loc_idx]
-        
-        return total_cost
+        return solution.get('total_cost', 0.0)
     
     def _update_pheromones(self, solutions):
         """Update pheromone trails."""
         # Evaporation
-        self.pheromones *= (1 - self.evaporation_rate)
+        self.pheromones *= (1.0 - self.evaporation_rate)
         
-        # Deposit pheromones
+        # Deposit pheromones based on solution quality
         for solution, cost in solutions:
             if cost >= 1e9 or cost <= 0:
                 continue
@@ -464,12 +403,13 @@ class CapacitatedTimeWindowACO:
             deposit = self.pheromone_intensity / cost
             
             for route in solution['vehicle_routes']:
-                sequence = route['sequence']
-                for i in range(len(sequence) - 1):
-                    from_idx = sequence[i]
-                    to_idx = sequence[i + 1]
-                    self.pheromones[from_idx, to_idx] += deposit
-                    self.pheromones[to_idx, from_idx] += deposit
+                # Build edge sequence from orders
+                current = self.depot_idx
+                for order in route['orders']:
+                    next_idx = order['location_idx']
+                    self.pheromones[current, next_idx] += deposit
+                    self.pheromones[next_idx, current] += deposit
+                    current = next_idx
     
     def print_solution(self, result):
         """Print solution in readable format."""
