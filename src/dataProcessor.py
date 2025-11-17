@@ -52,6 +52,13 @@ def read_service_times_from_excel(file_path):
             sheet_name='ServiceTimes',
             engine='openpyxl'  # This engine can handle open files better
         )
+        
+        # Convert ServiceTimes column to numeric, replacing non-numeric with default
+        if 'ServiceTimes' in service_times_df.columns:
+            service_times_df['ServiceTimes'] = pd.to_numeric(
+                service_times_df['ServiceTimes'], 
+                errors='coerce'
+            ).fillna(1.0)  # Default to 1 hour if invalid
 
         print(f"Successfully read {len(service_times_df)} service times from Excel file")
         return service_times_df
@@ -78,6 +85,13 @@ def read_stop_charges_from_excel(file_path):
             sheet_name='StopCharges',
             engine='openpyxl'  # This engine can handle open files better
         )
+        
+        # Convert Stop Charge column to numeric, replacing non-numeric with default
+        if 'Stop Charge' in stop_charges_df.columns:
+            stop_charges_df['Stop Charge'] = pd.to_numeric(
+                stop_charges_df['Stop Charge'], 
+                errors='coerce'
+            ).fillna(0.0)  # Default to $0 if invalid
 
         print(f"Successfully read {len(stop_charges_df)} stop charges from Excel file")
         return stop_charges_df
@@ -104,6 +118,19 @@ def read_time_windows_from_excel(file_path):
             sheet_name='TimeWindows',
             engine='openpyxl'  # This engine can handle open files better
         )
+        
+        # Convert time window columns to numeric, replacing non-numeric with defaults
+        if 'a' in time_windows_df.columns:
+            time_windows_df['a'] = pd.to_numeric(
+                time_windows_df['a'], 
+                errors='coerce'
+            ).fillna(0.0)  # Default to 0 (midnight) if invalid
+        
+        if 'b' in time_windows_df.columns:
+            time_windows_df['b'] = pd.to_numeric(
+                time_windows_df['b'], 
+                errors='coerce'
+            ).fillna(24.0)  # Default to 24 (end of day) if invalid
 
         print(f"Successfully read {len(time_windows_df)} time windows from Excel file")
         return time_windows_df

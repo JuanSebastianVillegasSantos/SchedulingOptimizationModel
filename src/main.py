@@ -20,7 +20,9 @@ from src.dataProcessor import read_parameters_model
 from src.dataProcessor import read_OD_Pairs
 
 ## Optimization Algorithm
-from src.OptimizationAlgorithm import CapacitatedTimeWindowACO
+from src.OptimizationAlgorithm_NEW import CapacitatedTimeWindowACO
+
+# Processing functions
 
 def process_orders():
     """Execute the orders reading function and handle results"""
@@ -292,6 +294,8 @@ def process_OD_Pairs():
     except Exception as e:
         print(f"ERROR in process_OD_Pairs: {e}")
         return False
+
+# Optimization function
 
 def run_optimization():
     """Run the ACO optimization algorithm"""
