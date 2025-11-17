@@ -1,0 +1,262 @@
+"""
+Data Processor for Scheduling Optimization Program
+"""
+
+import pandas as pd
+import os
+import sys
+
+######## Function Definitions #######
+def read_orders_from_excel(file_path):
+    """
+    Read the Orders tab from Interface.xlsm and return as DataFrame
+    Works even when the Excel file is open
+    """
+    try:
+        # Check if file exists
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"Excel file not found: {file_path}")
+        
+        # Try to read the Excel file with openpyxl engine (works with open files)
+        print(f"Reading Orders tab from: {file_path}")
+        
+        # Read the specific 'Orders' sheet
+        orders_df = pd.read_excel(
+            file_path, 
+            sheet_name='Orders',
+            engine='openpyxl'  # This engine can handle open files better
+        )
+        
+        print(f"Successfully read {len(orders_df)} orders from Excel file")
+        return orders_df
+        
+    except Exception as e:
+        raise Exception(f"Failed to read orders from Excel file: {str(e)}")
+
+def read_service_times_from_excel(file_path):
+    """
+    Read the ServiceTimes tab from Interface.xlsm and return as DataFrame
+    Works even when the Excel file is open
+    """
+    try:
+        # Check if file exists
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"Excel file not found: {file_path}")
+        
+        # Try to read the Excel file with openpyxl engine (works with open files)
+        print(f"Reading ServiceTimes tab from: {file_path}")
+
+        # Read the specific 'ServiceTimes' sheet
+        service_times_df = pd.read_excel(
+            file_path,
+            sheet_name='ServiceTimes',
+            engine='openpyxl'  # This engine can handle open files better
+        )
+
+        print(f"Successfully read {len(service_times_df)} service times from Excel file")
+        return service_times_df
+        
+    except Exception as e:
+        raise Exception(f"Failed to read service times from Excel file: {str(e)}")
+
+def read_stop_charges_from_excel(file_path):
+    """
+    Read the StopCharges tab from Interface.xlsm and return as DataFrame
+    Works even when the Excel file is open
+    """
+    try:
+        # Check if file exists
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"Excel file not found: {file_path}")
+        
+        # Try to read the Excel file with openpyxl engine (works with open files)
+        print(f"Reading StopCharges tab from: {file_path}")
+
+        # Read the specific 'StopCharges' sheet
+        stop_charges_df = pd.read_excel(
+            file_path,
+            sheet_name='StopCharges',
+            engine='openpyxl'  # This engine can handle open files better
+        )
+
+        print(f"Successfully read {len(stop_charges_df)} stop charges from Excel file")
+        return stop_charges_df
+        
+    except Exception as e:
+        raise Exception(f"Failed to read stop charges from Excel file: {str(e)}")
+
+def read_time_windows_from_excel(file_path):
+    """
+    Read the TimeWindows tab from Interface.xlsm and return as DataFrame
+    Works even when the Excel file is open
+    """
+    try:
+        # Check if file exists
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"Excel file not found: {file_path}")
+        
+        # Try to read the Excel file with openpyxl engine (works with open files)
+        print(f"Reading TimeWindows tab from: {file_path}")
+
+        # Read the specific 'TimeWindows' sheet
+        time_windows_df = pd.read_excel(
+            file_path,
+            sheet_name='TimeWindows',
+            engine='openpyxl'  # This engine can handle open files better
+        )
+
+        print(f"Successfully read {len(time_windows_df)} time windows from Excel file")
+        return time_windows_df
+        
+    except Exception as e:
+        raise Exception(f"Failed to read time windows from Excel file: {str(e)}")
+    
+def create_demands_list(orders_df):
+    """
+    Aggregate orders by destination to create a demands list.
+    
+    Groups orders by DestCityStateZip and calculates total demand metrics
+    (weight, handling units, pieces) for each destination.
+    
+    Args:
+        orders_df: DataFrame with order information
+        
+    Returns:
+        DataFrame with aggregated demands by destination
+    """
+    try:
+        # Group by destination and aggregate demand metrics
+        demands_df = orders_df.groupby('DestCityStateZip').agg({
+            'CityNameDest': 'first',
+            'StateCodeDest': 'first',
+            'PostalCodeDest': 'first',
+            'LatitudeDest': 'first',
+            'LongitudeDest': 'first',
+            'Wt_GrossTot': 'sum',
+            'HandlingUnitCountTot': 'sum',
+            'PieceCountTot': 'sum'
+        }).reset_index()
+        
+        # Rename columns to match expected output format
+        demands_df.rename(columns={
+            'Wt_GrossTot': 'TotalDemandWeight',
+            'HandlingUnitCountTot': 'TotalDemandHandlingUnits',
+            'PieceCountTot': 'TotalDemandPieces'
+        }, inplace=True)
+        
+        print(f"Created demands list with {len(demands_df)} unique destinations")
+        return demands_df
+        
+    except Exception as e:
+        raise Exception(f"Failed to create demands list: {str(e)}")
+    
+def create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df):
+    """
+    Combine all input data into a single DataFrame for optimization model.
+    
+    Merges demands list with service times, stop charges, and time windows.
+    
+    Args:
+        orders_df: DataFrame with order information
+        service_times_df: DataFrame with service times
+        stop_charges_df: DataFrame with stop charges
+        time_windows_df: DataFrame with time windows
+        
+    Returns:
+        DataFrame with combined input data for optimization, including per-destination order ids
+    """
+    try:
+        # Create demands list from orders
+        demands_df = create_demands_list(orders_df)
+
+        # Merge service times
+        inputs_df = demands_df.merge(
+            service_times_df,
+            on='DestCityStateZip',
+            how='left'
+        )
+        
+        # Merge stop charges
+        inputs_df = inputs_df.merge(
+            stop_charges_df,
+            on='DestCityStateZip',
+            how='left'
+        )
+        
+        # Merge time windows
+        inputs_df = inputs_df.merge(
+            time_windows_df,
+            on='DestCityStateZip',
+            how='left'
+        )
+        
+        # Identify which order ids contribute to each destination
+        order_ids_df = (
+            orders_df.groupby('DestCityStateZip')['OrderId']
+            .apply(lambda ids: ids.dropna().unique().tolist())
+            .reset_index(name='OrderIds')
+        )
+        inputs_df = inputs_df.merge(order_ids_df, on='DestCityStateZip', how='left')
+        
+        
+        print(f"Created inputs dataframe with {len(inputs_df)} rows")
+        return inputs_df
+        
+    except Exception as e:
+        raise Exception(f"Failed to create inputs dataframe: {str(e)}")
+    
+def read_parameters_model(file_path):
+    """
+    Read model parameters from a specified Excel file.
+    
+    Args:
+        file_path: Path to the Excel file containing parameters
+        
+    Returns:
+        DataFrame with model parameters
+    """
+    try:
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"Excel file not found: {file_path}")
+        
+        print(f"Reading Parameters tab from: {file_path}")
+        
+        parameters_df = pd.read_excel(
+            file_path,
+            sheet_name='Parameters',
+            engine='openpyxl'
+        )
+        
+        print(f"Successfully read parameters from Excel file")
+        return parameters_df
+        
+    except Exception as e:
+        raise Exception(f"Failed to read model parameters from Excel file: {str(e)}")
+
+def read_OD_Pairs(file_path):
+    """
+    Read Origin-Destination pairs from a specified Excel file.
+    
+    Args:
+        file_path: Path to the Excel file containing OD pairs
+    """
+    try:
+        # Check if file exists
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"Excel file not found: {file_path}")
+        
+        # Try to read the Excel file with openpyxl engine (works with open files)
+        print(f"Reading distances tab from: {file_path}")
+
+        # Read the specific 'distances' sheet
+        distances_df = pd.read_excel(
+            file_path,
+            sheet_name='distances',
+            engine='openpyxl'  # This engine can handle open files better
+        )
+
+        print(f"Successfully read {len(distances_df)} distances from Excel file")
+        return distances_df
+        
+    except Exception as e:
+        raise Exception(f"Failed to read distances from Excel file: {str(e)}")
