@@ -435,17 +435,25 @@ class CapacitatedTimeWindowACO:
             print(f"\nVehicle {vehicle_id + 1}:")
             print(f"  Load: {load:,.0f} lbs ({util:.1f}% utilized)")
             print(f"  Orders: {len(route['orders'])}")
+            print(f"  Distance: ${route['distance']:,.2f}")
             print(f"  Route:")
             
-            for idx in route['sequence']:
-                loc_name = self.locations[idx]
-                orders_here = [o for o in route['orders'] if o['location_idx'] == idx]
-                
-                if idx == self.depot_idx:
-                    print(f"    → {loc_name} (DEPOT)")
-                else:
-                    order_ids = [o['id'] for o in orders_here]
-                    print(f"    → {loc_name} - Orders: {', '.join(str(x) for x in order_ids)}")
+            # Group orders by location
+            orders_by_loc = {}
+            for order in route['orders']:
+                loc_idx = order['location_idx']
+                if loc_idx not in orders_by_loc:
+                    orders_by_loc[loc_idx] = []
+                orders_by_loc[loc_idx].append(order)
+            
+            # Print depot start
+            print(f"    → {self.locations[self.depot_idx]} (DEPOT)")
+            
+            # Print each customer stop
+            for loc_idx, orders in orders_by_loc.items():
+                loc_name = self.locations[loc_idx]
+                order_ids = [o['id'] for o in orders]
+                print(f"    → {loc_name} - Orders: {', '.join(str(x) for x in order_ids)}")
             
             total_orders += len(route['orders'])
             total_load += load
@@ -465,17 +473,34 @@ class CapacitatedTimeWindowACO:
             
             vehicle_id = route['vehicle_id'] + 1
             
-            for seq_num, loc_idx in enumerate(route['sequence'], 1):
+            # Add depot as first stop
+            rows.append({
+                'vehicle_id': vehicle_id,
+                'sequence': 1,
+                'location': self.locations[self.depot_idx],
+                'orders': '',
+                'num_orders': 0
+            })
+            
+            # Group orders by location
+            orders_by_loc = {}
+            for order in route['orders']:
+                loc_idx = order['location_idx']
+                if loc_idx not in orders_by_loc:
+                    orders_by_loc[loc_idx] = []
+                orders_by_loc[loc_idx].append(order)
+            
+            # Add each customer stop
+            for seq_num, (loc_idx, orders) in enumerate(orders_by_loc.items(), start=2):
                 loc_name = self.locations[loc_idx]
-                orders_here = [o for o in route['orders'] if o['location_idx'] == loc_idx]
-                order_ids = [o['id'] for o in orders_here]
+                order_ids = [o['id'] for o in orders]
                 
                 rows.append({
                     'vehicle_id': vehicle_id,
                     'sequence': seq_num,
                     'location': loc_name,
                     'orders': ', '.join(str(x) for x in order_ids),
-                    'num_orders': len(orders_here)
+                    'num_orders': len(orders)
                 })
         
         return pd.DataFrame(rows)
