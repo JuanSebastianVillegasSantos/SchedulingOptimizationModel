@@ -110,8 +110,10 @@ class CapacitatedTimeWindowACO:
         # Initialize matrices
         self.cost_matrix = np.full((self.n_locations, self.n_locations), 1e9)
         self.time_matrix = np.full((self.n_locations, self.n_locations), 1e9)
+        self.distance_matrix = np.full((self.n_locations, self.n_locations), 1e9)
         np.fill_diagonal(self.cost_matrix, 0)
         np.fill_diagonal(self.time_matrix, 0)
+        np.fill_diagonal(self.distance_matrix, 0)
         
         # Use existing Origin and Destination columns from distances dataframe
         self.distances_df['OriginKey'] = self.distances_df['Origin'].astype(str).str.strip()
@@ -132,6 +134,7 @@ class CapacitatedTimeWindowACO:
                 i = self.loc_to_idx[orig]
                 j = self.loc_to_idx[dest]
                 self.cost_matrix[i, j] = row['Cost']
+                self.distance_matrix[i, j] = row['Distance']
                 self.time_matrix[i, j] = row.get('travelTime', row['Distance'] / 50.0)
                 matched += 1
         
@@ -279,60 +282,80 @@ class CapacitatedTimeWindowACO:
     
     def _construct_solution(self):
         """Construct a solution - assign all orders to vehicles."""
-        # Track remaining orders by location
-        remaining_orders = {loc: list(orders) for loc, orders in self.orders_by_location.items()}
-        assigned_order_ids = set()
+        # Track remaining orders - use internal_id as unique identifier
+        remaining_order_ids = set(o['internal_id'] for o in self.orders)
         
         routes = []
         total_cost = 0.0
         
         for vehicle_idx in range(self.n_vehicles):
-            route = self._construct_vehicle_route(remaining_orders, vehicle_idx)
-            routes.append(route)
-            total_cost += route['distance']
+            route = self._construct_vehicle_route(remaining_order_ids, vehicle_idx)
             
-            # Mark orders as assigned
-            for order in route['orders']:
-                assigned_order_ids.add(order['internal_id'])
-                loc = order['location']
-                if order in remaining_orders.get(loc, []):
-                    remaining_orders[loc].remove(order)
+            # Only add route if it has orders (don't use empty vehicles)
+            if len(route['orders']) > 0:
+                routes.append(route)
+                # Total cost = linehaul cost + stop charges
+                total_cost += route['linehaul_cost'] + route['stop_charges']
+                
+                # Remove assigned orders from pool
+                for order in route['orders']:
+                    remaining_order_ids.discard(order['internal_id'])
             
             # Stop if all orders assigned
-            if all(len(orders) == 0 for orders in remaining_orders.values()):
+            if len(remaining_order_ids) == 0:
                 break
         
         return {'vehicle_routes': routes, 'total_cost': total_cost}
     
-    def _construct_vehicle_route(self, remaining_orders, vehicle_idx):
+    def _construct_vehicle_route(self, remaining_order_ids, vehicle_idx):
         """Construct a single vehicle route using ACO."""
         route = {
             'vehicle_id': vehicle_idx,
             'stops': [],
             'orders': [],
             'load': 0.0,
-            'distance': 0.0
+            'distance': 0.0,
+            'linehaul_cost': 0.0,
+            'stop_charges': 0.0,
+            'load_factor': 0.0,
+            'load_distance_product': 0.0  # Sum of (load_transported × distance) for each leg
         }
         
         current_idx = self.depot_idx
         current_time = self.time_windows[self.depot_idx, 0]
         remaining_capacity = self.vehicle_capacity
         
+        # Track orders assigned in this route
+        assigned_in_route = set()
+        visited_locations = set()  # Track unique locations for stop charges
+        
         # Build route
         while True:
-            # Build candidate list
+            # Build candidate list - only consider orders still in pool AND not yet in this route
             candidates = []
-            for dest_loc, orders in remaining_orders.items():
-                if not orders:
+            for order in self.orders:
+                # Skip if already assigned globally or in this route
+                if order['internal_id'] not in remaining_order_ids:
                     continue
-                dest_idx = self.loc_to_idx.get(dest_loc)
-                if dest_idx is None or dest_idx == self.depot_idx:
+                if order['internal_id'] in assigned_in_route:
                     continue
                 
+                dest_idx = order['location_idx']
+                
+                # Skip depot
+                if dest_idx == self.depot_idx:
+                    continue
+                
+                # Check reachability
                 travel_cost = self.cost_matrix[current_idx, dest_idx]
                 if travel_cost >= 1e9:
                     continue
                 
+                # Check capacity
+                if order['weight'] > remaining_capacity:
+                    continue
+                
+                # Check time window
                 travel_time = self.time_matrix[current_idx, dest_idx]
                 arrival = current_time + travel_time
                 window_end = self.time_windows[dest_idx, 1]
@@ -340,16 +363,14 @@ class CapacitatedTimeWindowACO:
                 if arrival > window_end:
                     continue
                 
-                for order in orders:
-                    if order['weight'] <= remaining_capacity:
-                        candidates.append((dest_loc, dest_idx, order, travel_cost, arrival))
+                candidates.append((order, dest_idx, travel_cost, arrival))
             
             if not candidates:
                 break
             
             # Score with pheromone and heuristic
             scores = []
-            for dest_loc, dest_idx, order, travel_cost, arrival in candidates:
+            for order, dest_idx, travel_cost, arrival in candidates:
                 tau = self.pheromones[current_idx, dest_idx] ** self.alpha
                 eta = (1.0 / (travel_cost + 1.0)) ** self.beta
                 scores.append(tau * eta)
@@ -368,12 +389,23 @@ class CapacitatedTimeWindowACO:
                         choice = idx
                         break
             
-            dest_loc, dest_idx, order, travel_cost, arrival = candidates[choice]
+            order, dest_idx, travel_cost, arrival = candidates[choice]
             
-            # Add order to route
+            # Calculate distance for this leg
+            leg_distance = self.distance_matrix[current_idx, dest_idx]
+            
+            # Add order to route and mark as assigned in this route
             route['orders'].append(order)
             route['load'] += order['weight']
-            route['distance'] += travel_cost
+            route['linehaul_cost'] += travel_cost
+            route['distance'] += leg_distance
+            
+            assigned_in_route.add(order['internal_id'])
+            
+            # Add stop charge if first time visiting this location
+            if dest_idx not in visited_locations:
+                route['stop_charges'] += self.stop_charges[dest_idx]
+                visited_locations.add(dest_idx)
             
             # Update state
             arrival_time = max(arrival, self.time_windows[dest_idx, 0])
@@ -383,6 +415,37 @@ class CapacitatedTimeWindowACO:
             current_idx = dest_idx
             current_time = departure_time
             remaining_capacity -= order['weight']
+        
+        # Calculate load factor: sum(load_transported × distance) / (capacity × total_distance)
+        # Need to recalculate by traversing the route with proper load_transported values
+        if route['distance'] > 0 and len(route['orders']) > 0:
+            total_route_load = route['load']
+            current_load = total_route_load
+            load_distance_sum = 0.0
+            current_pos = self.depot_idx
+            
+            # Group orders by location to match delivery sequence
+            orders_by_loc = {}
+            for order in route['orders']:
+                loc_idx = order['location_idx']
+                if loc_idx not in orders_by_loc:
+                    orders_by_loc[loc_idx] = []
+                orders_by_loc[loc_idx].append(order)
+            
+            # Calculate load_distance_product for each leg
+            for loc_idx, orders_at_loc in orders_by_loc.items():
+                leg_distance = self.distance_matrix[current_pos, loc_idx]
+                load_distance_sum += current_load * leg_distance
+                
+                # Reduce load after delivery
+                load_delivered = sum(o['weight'] for o in orders_at_loc)
+                current_load -= load_delivered
+                current_pos = loc_idx
+            
+            route['load_distance_product'] = load_distance_sum
+            route['load_factor'] = load_distance_sum / (self.vehicle_capacity * route['distance'])
+        else:
+            route['load_factor'] = 0.0
         
         return route
     
@@ -420,9 +483,11 @@ class CapacitatedTimeWindowACO:
         print("SOLUTION")
         print("="*70)
         print(f"Total Cost: ${cost:,.2f}")
+        print(f"Vehicles Used: {len(solution['vehicle_routes'])} of {self.n_vehicles} available")
         
         total_orders = 0
         total_load = 0
+        all_assigned_ids = set()
         
         for route in solution['vehicle_routes']:
             if len(route['orders']) == 0:
@@ -435,8 +500,18 @@ class CapacitatedTimeWindowACO:
             print(f"\nVehicle {vehicle_id + 1}:")
             print(f"  Load: {load:,.0f} lbs ({util:.1f}% utilized)")
             print(f"  Orders: {len(route['orders'])}")
-            print(f"  Distance: ${route['distance']:,.2f}")
+            print(f"  Distance: {route['distance']:,.2f} miles")
+            print(f"  Load Factor: {route['load_factor']:.4f}")
+            print(f"  Linehaul Cost: ${route['linehaul_cost']:,.2f}")
+            print(f"  Stop Charges: ${route['stop_charges']:,.2f}")
+            print(f"  Total Route Cost: ${route['linehaul_cost'] + route['stop_charges']:,.2f}")
             print(f"  Route:")
+            
+            # Check for duplicates within this route
+            route_order_ids = [o['internal_id'] for o in route['orders']]
+            duplicates_in_route = len(route_order_ids) - len(set(route_order_ids))
+            if duplicates_in_route > 0:
+                print(f"  ⚠ WARNING: {duplicates_in_route} duplicate orders in this route!")
             
             # Group orders by location
             orders_by_loc = {}
@@ -445,6 +520,7 @@ class CapacitatedTimeWindowACO:
                 if loc_idx not in orders_by_loc:
                     orders_by_loc[loc_idx] = []
                 orders_by_loc[loc_idx].append(order)
+                all_assigned_ids.add(order['internal_id'])
             
             # Print depot start
             print(f"    → {self.locations[self.depot_idx]} (DEPOT)")
@@ -458,8 +534,33 @@ class CapacitatedTimeWindowACO:
             total_orders += len(route['orders'])
             total_load += load
         
-        print(f"\nTotal Orders Assigned: {total_orders} of {len(self.orders)}")
+        # Check for cross-vehicle duplicates
+        unique_assigned = len(all_assigned_ids)
+        if total_orders != unique_assigned:
+            print(f"\n⚠ WARNING: {total_orders - unique_assigned} orders assigned multiple times across vehicles!")
+        
+        # Calculate totals
+        total_distance = sum(r['distance'] for r in solution['vehicle_routes'])
+        total_linehaul = sum(r['linehaul_cost'] for r in solution['vehicle_routes'])
+        total_stops = sum(r['stop_charges'] for r in solution['vehicle_routes'])
+        
+        # Calculate average utilization and load factor
+        if len(solution['vehicle_routes']) > 0:
+            utilizations = [(r['load'] / self.vehicle_capacity) * 100 for r in solution['vehicle_routes']]
+            avg_utilization = sum(utilizations) / len(utilizations)
+            avg_load_factor = sum(r['load_factor'] for r in solution['vehicle_routes']) / len(solution['vehicle_routes'])
+        else:
+            avg_utilization = 0.0
+            avg_load_factor = 0.0
+        
+        print(f"\nTotal Orders Assigned: {total_orders} (Unique: {unique_assigned}) of {len(self.orders)}")
         print(f"Total Load: {total_load:,.0f} lbs")
+        print(f"Average Utilization: {avg_utilization:.1f}%")
+        print(f"Average Load Factor: {avg_load_factor:.4f}")
+        print(f"Total Distance: {total_distance:,.2f} miles")
+        print(f"Total Linehaul Cost: ${total_linehaul:,.2f}")
+        print(f"Total Stop Charges: ${total_stops:,.2f}")
+        print(f"Grand Total Cost: ${cost:,.2f}")
         print("="*70 + "\n")
     
     def create_results_dataframe(self, result):
@@ -473,13 +574,23 @@ class CapacitatedTimeWindowACO:
             
             vehicle_id = route['vehicle_id'] + 1
             
+            # Calculate total load for this route
+            total_route_load = sum(o['weight'] for o in route['orders'])
+            
+            # Track current load on vehicle (starts at total, decreases with each delivery)
+            current_load = total_route_load
+            prev_idx = self.depot_idx
+            
             # Add depot as first stop
             rows.append({
                 'vehicle_id': vehicle_id,
                 'sequence': 1,
                 'location': self.locations[self.depot_idx],
                 'orders': '',
-                'num_orders': 0
+                'num_orders': 0,
+                'load_demanded': 0.0,
+                'load_transported': 0.0,
+                'distance_traveled': 0.0
             })
             
             # Group orders by location
@@ -495,12 +606,25 @@ class CapacitatedTimeWindowACO:
                 loc_name = self.locations[loc_idx]
                 order_ids = [o['id'] for o in orders]
                 
+                # Calculate load demanded at this location
+                load_demanded = sum(o['weight'] for o in orders)
+                
+                # Calculate distance from previous location
+                distance_traveled = self.distance_matrix[prev_idx, loc_idx]
+                
                 rows.append({
                     'vehicle_id': vehicle_id,
                     'sequence': seq_num,
                     'location': loc_name,
                     'orders': ', '.join(str(x) for x in order_ids),
-                    'num_orders': len(orders)
+                    'num_orders': len(orders),
+                    'load_demanded': load_demanded,
+                    'load_transported': current_load,
+                    'distance_traveled': distance_traveled
                 })
+                
+                # Reduce load after delivery
+                current_load -= load_demanded
+                prev_idx = loc_idx
         
         return pd.DataFrame(rows)
