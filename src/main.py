@@ -6,6 +6,7 @@ Main entry point for Scheduling Optimization Program
 import sys
 import traceback
 import os
+import time
 
 ####### Module Imports #######
 
@@ -21,6 +22,8 @@ from src.dataProcessor import read_OD_Pairs
 
 ## Optimization Algorithm
 from src.OptimizationAlgorithm_NEW import CapacitatedTimeWindowACO
+from src.FineTunning_Algorithm import setup_parameter_grid, generate_parameter_combinations, run_parameter_tuning
+from src.FineTunning_Algorithm import generate_parameter_combinations
 
 # Processing functions
 
@@ -368,10 +371,79 @@ def run_optimization():
         traceback.print_exc()
         return False
 
+def Tune_Model():
+    """Run the ACO parameter fine-tuning process"""
+    try:
+        # Get the path to Interface.xlsm
+        current_dir = os.path.dirname(__file__)
+        root_dir = os.path.dirname(current_dir)
+        excel_file_path = os.path.join(root_dir, "Interface.xlsm")
+
+        print(f"Looking for Excel file at: {excel_file_path}")
+
+        # Check if file exists
+        if not os.path.exists(excel_file_path):
+            raise FileNotFoundError(f"Interface.xlsm not found at: {excel_file_path}")
+
+        # Setup parameter grid and get exact model cost
+        print("\nStarting parameter grid setup...")
+        param_grid, exact_model_cost = setup_parameter_grid()
+        
+        # Generate all parameter combinations
+        combinations_df = generate_parameter_combinations(param_grid)
+        
+        # Load data needed for optimization
+        print("\nLoading input data for optimization...")
+        orders_df = read_orders_from_excel(excel_file_path)
+        service_times_df = read_service_times_from_excel(excel_file_path)
+        stop_charges_df = read_stop_charges_from_excel(excel_file_path)
+        time_windows_df = read_time_windows_from_excel(excel_file_path)
+        parameters_df = read_parameters_model(excel_file_path)
+        distances_df = read_OD_Pairs(excel_file_path)
+
+        # Check if all dataframes loaded successfully
+        if orders_df is None or service_times_df is None or stop_charges_df is None or time_windows_df is None:
+            raise Exception("One or more input dataframes could not be loaded.")
+        if parameters_df is None or distances_df is None:
+            raise Exception("Parameters or distances dataframe could not be loaded.")
+
+        # Create model inputs dataframe
+        print("\nCreating model inputs...")
+        model_inputs = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df, parameters_df)
+        
+        # Run parameter tuning
+        results_df = run_parameter_tuning(
+            combinations_df=combinations_df,
+            exact_model_cost=exact_model_cost,
+            model_inputs=model_inputs,
+            distances_df=distances_df,
+            base_parameters_df=parameters_df
+        )
+        
+        # Display final results
+        print("\n" + "="*70)
+        print("FINAL RESULTS")
+        print("="*70)
+        print("\nAll results:")
+        print(results_df)
+        print("\nBest parameter combination:")
+        print(results_df.iloc[0])
+        print("="*70 + "\n")
+        
+        return True
+        
+    except Exception as e:
+        print(f"ERROR in Tune_Model: {e}")
+        traceback.print_exc()
+        return False
+
 def main():
     """Main program entry point"""
     try:
         print("Program initiated")
+        
+        # Start timing
+        start_time = time.time()
         
         # main program logic here
         ## Execute the orders processing function
@@ -379,15 +451,23 @@ def main():
         #success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders()
         
         # Run optimization
-        success = run_optimization()
+        #success = run_optimization()
+        success = Tune_Model()
+
+        # End timing
+        end_time = time.time()
+        elapsed_time = end_time - start_time
 
         # Final status message
+        print("\n" + "="*70)
         if success:
             print("Program completed successfully")
-            return 0
         else:
             print("Program completed with errors")
-            return 1
+        print(f"Total execution time: {elapsed_time:.2f} seconds ({elapsed_time/60:.2f} minutes)")
+        print("="*70 + "\n")
+        
+        return 0 if success else 1
 
     except Exception as e:
         print(f"ERROR: Program execution failed!")
