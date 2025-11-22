@@ -7,6 +7,7 @@ import sys
 import traceback
 import os
 import time
+from datetime import datetime
 
 ####### Module Imports #######
 
@@ -363,6 +364,23 @@ def run_optimization():
         results_df = solver.create_results_dataframe(solution)
         print("\nResults DataFrame:")
         print(results_df)
+        
+        # Save results to CSV
+        # Get timestamp for filename
+        timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        
+        # Create output directory path
+        output_dir = os.path.join(root_dir, "results", "Execution_Results")
+        os.makedirs(output_dir, exist_ok=True)
+        
+        # Create filename
+        output_filename = f"calculationResults_{timestamp}.csv"
+        output_path = os.path.join(output_dir, output_filename)
+        
+        # Save to CSV
+        results_df.to_csv(output_path, index=False)
+        
+        print(f"\nResults saved to: {output_path}")
 
         return True
 
@@ -451,8 +469,8 @@ def main():
         #success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders()
         
         # Run optimization
-        #success = run_optimization()
-        success = Tune_Model()
+        success = run_optimization()
+        #success = Tune_Model()
 
         # End timing
         end_time = time.time()

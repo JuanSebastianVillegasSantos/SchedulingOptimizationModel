@@ -590,7 +590,11 @@ class CapacitatedTimeWindowACO:
                 'num_orders': 0,
                 'load_demanded': 0.0,
                 'load_transported': 0.0,
-                'distance_traveled': 0.0
+                'distance_traveled': 0.0,
+                'cost_per_mile': 0.0,
+                'linehaul_cost': 0.0,
+                'stop_cost': 0.0,
+                'total_leg_cost': 0.0
             })
             
             # Group orders by location
@@ -600,6 +604,9 @@ class CapacitatedTimeWindowACO:
                 if loc_idx not in orders_by_loc:
                     orders_by_loc[loc_idx] = []
                 orders_by_loc[loc_idx].append(order)
+            
+            # Track visited locations for stop charges
+            visited_locations = set()
             
             # Add each customer stop
             for seq_num, (loc_idx, orders) in enumerate(orders_by_loc.items(), start=2):
@@ -612,6 +619,29 @@ class CapacitatedTimeWindowACO:
                 # Calculate distance from previous location
                 distance_traveled = self.distance_matrix[prev_idx, loc_idx]
                 
+                # Get cost per mile from distances dataframe
+                # Find the matching origin-destination pair
+                cost_per_mile = 0.0
+                orig_key = self.locations[prev_idx]
+                dest_key = loc_name
+                
+                mask = (self.distances_df['OriginKey'] == orig_key) & (self.distances_df['DestKey'] == dest_key)
+                if mask.any():
+                    cost_per_mile = self.distances_df.loc[mask, 'LinehaulPerMile'].iloc[0]
+                
+                # Calculate linehaul cost for this leg
+                linehaul_cost = cost_per_mile * distance_traveled
+                
+                # Calculate stop cost (only charged once per location)
+                if loc_idx not in visited_locations:
+                    stop_cost = self.stop_charges[loc_idx]
+                    visited_locations.add(loc_idx)
+                else:
+                    stop_cost = 0.0
+                
+                # Total leg cost
+                total_leg_cost = linehaul_cost + stop_cost
+                
                 rows.append({
                     'vehicle_id': vehicle_id,
                     'sequence': seq_num,
@@ -620,7 +650,11 @@ class CapacitatedTimeWindowACO:
                     'num_orders': len(orders),
                     'load_demanded': load_demanded,
                     'load_transported': current_load,
-                    'distance_traveled': distance_traveled
+                    'distance_traveled': distance_traveled,
+                    'cost_per_mile': cost_per_mile,
+                    'linehaul_cost': linehaul_cost,
+                    'stop_cost': stop_cost,
+                    'total_leg_cost': total_leg_cost
                 })
                 
                 # Reduce load after delivery
