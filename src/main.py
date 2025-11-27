@@ -500,6 +500,95 @@ def Tune_Model():
         traceback.print_exc()
         return False
 
+def test_multi_depot_changes():
+    """Test function to verify multi-depot implementation changes"""
+    try:
+        # Get the path to Interface.xlsm
+        current_dir = os.path.dirname(__file__)
+        root_dir = os.path.dirname(current_dir)
+        excel_file_path = os.path.join(root_dir, "Interface.xlsm")
+
+        print("\n" + "="*70)
+        print("TESTING MULTI-DEPOT IMPLEMENTATION CHANGES")
+        print("="*70)
+
+        # Read all necessary data
+        print("\n[1/4] Reading input data...")
+        orders_df = read_orders_from_excel(excel_file_path)
+        service_times_df = read_service_times_from_excel(excel_file_path)
+        stop_charges_df = read_stop_charges_from_excel(excel_file_path)
+        time_windows_df = read_time_windows_from_excel(excel_file_path)
+        parameters_df = read_parameters_model(excel_file_path)
+        distances_df = read_OD_Pairs(excel_file_path)
+        depots_list = read_depots_list(excel_file_path)
+
+        # Check data loaded
+        if (orders_df is None or service_times_df is None or stop_charges_df is None or 
+            time_windows_df is None or parameters_df is None or distances_df is None or 
+            depots_list is None):
+            raise Exception("Failed to load required data")
+
+        print(f"\n✓ Depots list loaded: {depots_list}")
+        print(f"✓ Number of depots: {len(depots_list)}")
+
+        # Create model inputs
+        print("\n[2/4] Creating model inputs with multiple depots...")
+        model_inputs = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df, parameters_df, depots_list)
+        
+        print(f"\n✓ Model inputs shape: {model_inputs.shape}")
+        print(f"✓ Columns in model_inputs: {list(model_inputs.columns)}")
+        print(f"\n✓ First {len(depots_list)} rows (depot rows):")
+        print(model_inputs.head(len(depots_list)))
+        
+        # Check OrigCityStateZip column
+        if 'OrigCityStateZip' in model_inputs.columns:
+            print(f"\n✓ OrigCityStateZip column present")
+            print(f"✓ Unique origin depots in data: {model_inputs['OrigCityStateZip'].dropna().unique().tolist()}")
+        
+        # Initialize solver to test network building
+        print("\n[3/4] Testing network building with multiple depots...")
+        from src.OptimizationAlgorithm_NEW import CapacitatedTimeWindowACO
+        
+        solver = CapacitatedTimeWindowACO(
+            model_inputs=model_inputs,
+            model_parameters=parameters_df,
+            distances_df=distances_df,
+            depots=depots_list
+        )
+        
+        # Verify multi-depot structure
+        print("\n[4/4] Verifying multi-depot data structures...")
+        print(f"\n✓ solver.depots: {solver.depots}")
+        print(f"✓ solver.depot_indices: {solver.depot_indices}")
+        print(f"✓ solver.locations[:5]: {solver.locations[:5]}")
+        print(f"✓ Number of locations: {solver.n_locations}")
+        print(f"✓ Number of customers: {len(solver.customers)}")
+        
+        # Check orders_by_depot
+        if hasattr(solver, 'orders_by_depot'):
+            print(f"\n✓ orders_by_depot structure created")
+            for depot in solver.depots:
+                depot_orders = solver.orders_by_depot.get(depot, [])
+                print(f"  - Depot '{depot}': {len(depot_orders)} orders")
+                if len(depot_orders) > 0:
+                    sample_order = depot_orders[0]
+                    print(f"    Sample order keys: {list(sample_order.keys())}")
+                    if 'origin_depot' in sample_order:
+                        print(f"    ✓ Order has 'origin_depot' field: {sample_order['origin_depot']}")
+                    if 'origin_depot_idx' in sample_order:
+                        print(f"    ✓ Order has 'origin_depot_idx' field: {sample_order['origin_depot_idx']}")
+
+        print("\n" + "="*70)
+        print("MULTI-DEPOT IMPLEMENTATION TEST COMPLETE")
+        print("="*70)
+        
+        return True
+
+    except Exception as e:
+        print(f"\nERROR in test_multi_depot_changes: {e}")
+        traceback.print_exc()
+        return False
+
 def main():
     """Main program entry point"""
     try:
@@ -511,7 +600,10 @@ def main():
         # main program logic here
         ## Execute the orders processing function
         #success = process_orders() and process_ServiceTimes() and process_stop_charges() and process_time_windows() and create_demands()
-        success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders() and process_depots_list()
+        #success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders() and process_depots_list()
+        
+        # Test multi-depot changes
+        success = test_multi_depot_changes()
         
         # Run optimization
         #success = run_optimization()

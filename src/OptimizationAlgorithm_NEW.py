@@ -101,16 +101,23 @@ class CapacitatedTimeWindowACO:
         """Build the network: nodes, cost matrix, time matrix, time windows."""
         print("\n[2/4] Building network...")
         
-        # Get all unique locations from model_inputs
-        self.customers = list(self.model_inputs['DestCityStateZip'].unique())
+        # Get all unique locations from model_inputs (excluding depots)
+        all_locations_in_inputs = list(self.model_inputs['DestCityStateZip'].unique())
+        self.customers = [loc for loc in all_locations_in_inputs if loc not in self.depots]
         
-        # All locations = depot + customers
-        self.locations = [self.depot] + [c for c in self.customers if c != self.depot]
+        # All locations = depots first (indices 0, 1, 2, ...) + customers
+        self.locations = self.depots + self.customers
         self.n_locations = len(self.locations)
         
         # Create location to index mapping
         self.loc_to_idx = {loc: idx for idx, loc in enumerate(self.locations)}
-        self.depot_idx = self.loc_to_idx[self.depot]
+        
+        # Create depot indices mapping
+        self.depot_indices = [self.loc_to_idx[d] for d in self.depots]
+        
+        # DEPRECATED: Keep for backward compatibility
+        self.depot = self.depots[0] if self.depots else ''  # Primary depot (DEPRECATED)
+        self.depot_idx = self.loc_to_idx[self.depot] if self.depot else 0  # Primary depot index (DEPRECATED)
         
         # Initialize matrices
         self.cost_matrix = np.full((self.n_locations, self.n_locations), 1e9)
@@ -148,8 +155,8 @@ class CapacitatedTimeWindowACO:
         self.service_times = np.zeros(self.n_locations)
         self.stop_charges = np.zeros(self.n_locations)
         
-        # Fill from model_inputs (including depot)
-        depot_found = False
+        # Fill from model_inputs (including all depots)
+        depots_found = set()
         for _, row in self.model_inputs.iterrows():
             loc = row['DestCityStateZip']
             if loc in self.loc_to_idx:
@@ -161,25 +168,33 @@ class CapacitatedTimeWindowACO:
                 self.service_times[idx] = row.get('ServiceTimes', 1.0) if not pd.isna(row.get('ServiceTimes')) else 1.0
                 self.stop_charges[idx] = row.get('Stop Charge', 0) if not pd.isna(row.get('Stop Charge')) else 0
                 
-                if loc == self.depot:
-                    depot_found = True
+                if loc in self.depots:
+                    depots_found.add(loc)
         
-        if not depot_found:
-            raise ValueError(f"Depot location '{self.depot}' not found in model_inputs. Check that depot matches DestCityStateZip format exactly.")
+        # Validate all depots exist in model_inputs
+        missing_depots = set(self.depots) - depots_found
+        if missing_depots:
+            raise ValueError(f"Depot location(s) {missing_depots} not found in model_inputs. Check that depot locations match DestCityStateZip format exactly.")
         
         print(f"  ✓ Locations: {self.n_locations}")
+        print(f"  ✓ Depots: {len(self.depots)}")
+        print(f"  ✓ Customers: {len(self.customers)}")
         print(f"  ✓ Cost/time pairs matched: {matched}")
-        print(f"  ✓ Depot index: {self.depot_idx}")
+        print(f"  ✓ Depot indices: {self.depot_indices}")
         
-        # Check connectivity from depot
-        unreachable = []
-        for i, loc in enumerate(self.locations):
-            if i != self.depot_idx and self.cost_matrix[self.depot_idx, i] >= 1e9:
-                unreachable.append((loc, self.cost_matrix[self.depot_idx, i]))
-        
-        if unreachable:
-            print(f"  ⚠ WARNING: {len(unreachable)} locations unreachable from depot")
-            print(f"      Total unreachable: {len(unreachable)} out of {self.n_locations - 1} customers")
+        # Check connectivity from each depot to its customers
+        for depot_idx, depot_loc in zip(self.depot_indices, self.depots):
+            unreachable = []
+            for i, loc in enumerate(self.locations):
+                # Skip if it's a depot (don't check depot-to-depot connectivity here)
+                if i in self.depot_indices:
+                    continue
+                # Check if customer is reachable from this depot
+                if self.cost_matrix[depot_idx, i] >= 1e10:
+                    unreachable.append(loc)
+            
+            if unreachable:
+                print(f"  ⚠ WARNING: {len(unreachable)} locations unreachable from depot '{depot_loc}'")
     
     def _build_orders(self):
         """Build orders structure - each order is indivisible and assigned to one vehicle."""
@@ -187,12 +202,25 @@ class CapacitatedTimeWindowACO:
         
         self.orders = []
         self.orders_by_location = {loc: [] for loc in self.locations}
+        self.orders_by_depot = {depot: [] for depot in self.depots}
         
         order_id_counter = 0
         for _, row in self.model_inputs.iterrows():
             location = row['DestCityStateZip']
             
             if location not in self.loc_to_idx:
+                continue
+            
+            # Extract origin depot from model_inputs
+            origin_depot = row.get('OrigCityStateZip', None)
+            
+            # Skip depot rows (they don't have orders)
+            if location in self.depots:
+                continue
+            
+            # Validate origin depot
+            if origin_depot is None or origin_depot not in self.depots:
+                print(f"  ⚠ WARNING: Order at location '{location}' has invalid origin depot '{origin_depot}'. Skipping.")
                 continue
             
             # Get order IDs for this location
@@ -215,10 +243,13 @@ class CapacitatedTimeWindowACO:
                         'internal_id': order_id_counter,
                         'location': location,
                         'location_idx': self.loc_to_idx[location],
-                        'weight': weight_per_order
+                        'weight': weight_per_order,
+                        'origin_depot': origin_depot,
+                        'origin_depot_idx': self.loc_to_idx[origin_depot]
                     }
                     self.orders.append(order)
                     self.orders_by_location[location].append(order)
+                    self.orders_by_depot[origin_depot].append(order)
                     order_id_counter += 1
             else:
                 # Create single order for this location
@@ -227,14 +258,23 @@ class CapacitatedTimeWindowACO:
                     'internal_id': order_id_counter,
                     'location': location,
                     'location_idx': self.loc_to_idx[location],
-                    'weight': total_weight
+                    'weight': total_weight,
+                    'origin_depot': origin_depot,
+                    'origin_depot_idx': self.loc_to_idx[origin_depot]
                 }
                 self.orders.append(order)
                 self.orders_by_location[location].append(order)
+                self.orders_by_depot[origin_depot].append(order)
                 order_id_counter += 1
         
         print(f"  ✓ Total orders created: {len(self.orders)}")
         print(f"  ✓ Locations with orders: {sum(1 for orders in self.orders_by_location.values() if len(orders) > 0)}")
+        
+        # Print orders per depot
+        for depot in self.depots:
+            depot_order_count = len(self.orders_by_depot[depot])
+            depot_weight = sum(o['weight'] for o in self.orders_by_depot[depot])
+            print(f"  ✓ Depot '{depot}': {depot_order_count} orders, {depot_weight:,.0f} lbs total weight")
     
     def _initialize_pheromones(self):
         """Initialize pheromone matrix."""
