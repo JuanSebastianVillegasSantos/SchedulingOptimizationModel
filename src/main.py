@@ -213,13 +213,16 @@ def create_inputs_of_model():
         stop_charges_df = read_stop_charges_from_excel(excel_file_path)
         time_windows_df = read_time_windows_from_excel(excel_file_path)
         parameters_df = read_parameters_model(excel_file_path)
+        depots_list = read_depots_list(excel_file_path)
 
         if orders_df is None or service_times_df is None or stop_charges_df is None or time_windows_df is None:
             raise Exception("One or more input dataframes could not be loaded.")
         if parameters_df is None:
             raise Exception("Parameters dataframe could not be loaded.")
+        if depots_list is None or len(depots_list) == 0:
+            raise Exception("Depots list could not be loaded or is empty.")
 
-        inputs_df = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df, parameters_df)
+        inputs_df = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df, parameters_df, depots_list)
 
         print("\n" + "="*50)
         print("INPUTS DATAFRAME SUCCESSFULLY CREATED")
@@ -372,7 +375,7 @@ def run_optimization():
 
         # Create model inputs dataframe
         print("\nCreating model inputs...")
-        model_inputs = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df, parameters_df)
+        model_inputs = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df, parameters_df, depots_list)
 
         print("\n" + "="*50)
         print("MODEL INPUTS READY")
@@ -468,7 +471,7 @@ def Tune_Model():
 
         # Create model inputs dataframe
         print("\nCreating model inputs...")
-        model_inputs = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df, parameters_df)
+        model_inputs = create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_windows_df, parameters_df, depots_list)
         
         # Run parameter tuning
         results_df = run_parameter_tuning(
