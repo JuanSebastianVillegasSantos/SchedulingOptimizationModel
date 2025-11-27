@@ -354,33 +354,53 @@ class CapacitatedTimeWindowACO:
     
     def _construct_solution(self):
         """Construct a solution - assign all orders to vehicles."""
-        # Track remaining orders - use internal_id as unique identifier
-        remaining_order_ids = set(o['internal_id'] for o in self.orders)
+        # Partition orders by depot FIRST
+        remaining_orders_by_depot = {
+            depot: set(o['internal_id']
+                      for o in self.orders
+                      if o['origin_depot'] == depot)
+            for depot in self.depots
+        }
         
         routes = []
         total_cost = 0.0
+        vehicle_counter = 0
         
-        for vehicle_idx in range(self.n_vehicles):
-            route = self._construct_vehicle_route(remaining_order_ids, vehicle_idx)
+        # Construct routes per depot
+        for depot in self.depots:
+            depot_idx = self.loc_to_idx[depot]
+            remaining_orders = remaining_orders_by_depot[depot]
+            n_depot_vehicles = self.vehicles_per_depot[depot]
             
-            # Only add route if it has orders (don't use empty vehicles)
-            if len(route['orders']) > 0:
-                routes.append(route)
-                # Total cost = linehaul cost + stop charges
-                total_cost += route['linehaul_cost'] + route['stop_charges']
+            for i in range(n_depot_vehicles):
+                route = self._construct_vehicle_route(
+                    remaining_orders,
+                    vehicle_counter,
+                    depot_idx  # NEW PARAMETER
+                )
                 
-                # Remove assigned orders from pool
-                for order in route['orders']:
-                    remaining_order_ids.discard(order['internal_id'])
-            
-            # Stop if all orders assigned
-            if len(remaining_order_ids) == 0:
-                break
+                # Only add route if it has orders (don't use empty vehicles)
+                if len(route['orders']) > 0:
+                    route['depot'] = depot  # Mark route's depot
+                    routes.append(route)
+                    # Total cost = linehaul cost + stop charges
+                    total_cost += route['linehaul_cost'] + route['stop_charges']
+                    vehicle_counter += 1
+                
+                # Stop if all orders from this depot are assigned
+                if len(remaining_orders) == 0:
+                    break
         
         return {'vehicle_routes': routes, 'total_cost': total_cost}
     
-    def _construct_vehicle_route(self, remaining_order_ids, vehicle_idx):
-        """Construct a single vehicle route using ACO."""
+    def _construct_vehicle_route(self, remaining_order_ids, vehicle_idx, depot_idx):
+        """Construct a single vehicle route using ACO.
+        
+        Args:
+            remaining_order_ids: Set of internal_ids of unassigned orders from this depot
+            vehicle_idx: Global vehicle counter for labeling
+            depot_idx: Index of the depot this vehicle operates from
+        """
         route = {
             'vehicle_id': vehicle_idx,
             'stops': [],
@@ -393,8 +413,8 @@ class CapacitatedTimeWindowACO:
             'load_distance_product': 0.0  # Sum of (load_transported × distance) for each leg
         }
         
-        current_idx = self.depot_idx
-        current_time = self.time_windows[self.depot_idx, 0]
+        current_idx = depot_idx
+        current_time = self.time_windows[depot_idx, 0]
         remaining_capacity = self.vehicle_capacity
         
         # Track orders assigned in this route
@@ -412,10 +432,14 @@ class CapacitatedTimeWindowACO:
                 if order['internal_id'] in assigned_in_route:
                     continue
                 
+                # Skip if order is not from this depot
+                if order['origin_depot_idx'] != depot_idx:
+                    continue
+                
                 dest_idx = order['location_idx']
                 
-                # Skip depot
-                if dest_idx == self.depot_idx:
+                # Skip all depot locations
+                if dest_idx in self.depot_indices:
                     continue
                 
                 # Check reachability
@@ -494,7 +518,7 @@ class CapacitatedTimeWindowACO:
             total_route_load = route['load']
             current_load = total_route_load
             load_distance_sum = 0.0
-            current_pos = self.depot_idx
+            current_pos = depot_idx
             
             # Group orders by location to match delivery sequence
             orders_by_loc = {}
@@ -539,7 +563,10 @@ class CapacitatedTimeWindowACO:
             
             for route in solution['vehicle_routes']:
                 # Build edge sequence from orders
-                current = self.depot_idx
+                # Get depot for this route
+                route_depot = route.get('depot', self.depots[0])
+                depot_idx = self.loc_to_idx[route_depot]
+                current = depot_idx
                 for order in route['orders']:
                     next_idx = order['location_idx']
                     self.pheromones[current, next_idx] += deposit
@@ -557,54 +584,102 @@ class CapacitatedTimeWindowACO:
         print(f"Total Cost: ${cost:,.2f}")
         print(f"Vehicles Used: {len(solution['vehicle_routes'])} of {self.n_vehicles} available")
         
+        # Group routes by depot
+        routes_by_depot = {}
+        for route in solution['vehicle_routes']:
+            depot = route.get('depot', self.depots[0])
+            if depot not in routes_by_depot:
+                routes_by_depot[depot] = []
+            routes_by_depot[depot].append(route)
+        
         total_orders = 0
         total_load = 0
         all_assigned_ids = set()
         
-        for route in solution['vehicle_routes']:
-            if len(route['orders']) == 0:
-                continue
+        # Print routes grouped by depot
+        for depot, depot_routes in routes_by_depot.items():
+            print(f"\n{'='*70}")
+            print(f"DEPOT: {depot}")
+            print(f"{'='*70}")
+            print(f"Vehicles Used: {len(depot_routes)} of {self.vehicles_per_depot[depot]} available")
             
-            vehicle_id = route['vehicle_id']
-            load = route['load']
-            util = (load / self.vehicle_capacity) * 100
+            depot_orders = 0
+            depot_load = 0.0
+            depot_distance = 0.0
+            depot_linehaul = 0.0
+            depot_stops = 0.0
             
-            print(f"\nVehicle {vehicle_id + 1}:")
-            print(f"  Load: {load:,.0f} lbs ({util:.1f}% utilized)")
-            print(f"  Orders: {len(route['orders'])}")
-            print(f"  Distance: {route['distance']:,.2f} miles")
-            print(f"  Load Factor: {route['load_factor']:.4f}")
-            print(f"  Linehaul Cost: ${route['linehaul_cost']:,.2f}")
-            print(f"  Stop Charges: ${route['stop_charges']:,.2f}")
-            print(f"  Total Route Cost: ${route['linehaul_cost'] + route['stop_charges']:,.2f}")
-            print(f"  Route:")
+            for route in depot_routes:
+                if len(route['orders']) == 0:
+                    continue
+                
+                vehicle_id = route['vehicle_id']
+                load = route['load']
+                util = (load / self.vehicle_capacity) * 100
+                
+                print(f"\nVehicle {vehicle_id + 1}:")
+                print(f"  Load: {load:,.0f} lbs ({util:.1f}% utilized)")
+                print(f"  Orders: {len(route['orders'])}")
+                print(f"  Distance: {route['distance']:,.2f} miles")
+                print(f"  Load Factor: {route['load_factor']:.4f}")
+                print(f"  Linehaul Cost: ${route['linehaul_cost']:,.2f}")
+                print(f"  Stop Charges: ${route['stop_charges']:,.2f}")
+                print(f"  Total Route Cost: ${route['linehaul_cost'] + route['stop_charges']:,.2f}")
+                print(f"  Route:")
+                
+                # Check for duplicates within this route
+                route_order_ids = [o['internal_id'] for o in route['orders']]
+                duplicates_in_route = len(route_order_ids) - len(set(route_order_ids))
+                if duplicates_in_route > 0:
+                    print(f"  ⚠ WARNING: {duplicates_in_route} duplicate orders in this route!")
+                
+                # Group orders by location
+                orders_by_loc = {}
+                for order in route['orders']:
+                    loc_idx = order['location_idx']
+                    if loc_idx not in orders_by_loc:
+                        orders_by_loc[loc_idx] = []
+                    orders_by_loc[loc_idx].append(order)
+                    all_assigned_ids.add(order['internal_id'])
+                
+                # Print depot start
+                print(f"    → {depot} (DEPOT)")
+                
+                # Print each customer stop
+                for loc_idx, orders in orders_by_loc.items():
+                    loc_name = self.locations[loc_idx]
+                    order_ids = [o['id'] for o in orders]
+                    print(f"    → {loc_name} - Orders: {', '.join(str(x) for x in order_ids)}")
+                
+                # Update depot totals
+                depot_orders += len(route['orders'])
+                depot_load += load
+                depot_distance += route['distance']
+                depot_linehaul += route['linehaul_cost']
+                depot_stops += route['stop_charges']
+                
+                # Update global totals
+                total_orders += len(route['orders'])
+                total_load += load
             
-            # Check for duplicates within this route
-            route_order_ids = [o['internal_id'] for o in route['orders']]
-            duplicates_in_route = len(route_order_ids) - len(set(route_order_ids))
-            if duplicates_in_route > 0:
-                print(f"  ⚠ WARNING: {duplicates_in_route} duplicate orders in this route!")
-            
-            # Group orders by location
-            orders_by_loc = {}
-            for order in route['orders']:
-                loc_idx = order['location_idx']
-                if loc_idx not in orders_by_loc:
-                    orders_by_loc[loc_idx] = []
-                orders_by_loc[loc_idx].append(order)
-                all_assigned_ids.add(order['internal_id'])
-            
-            # Print depot start
-            print(f"    → {self.locations[self.depot_idx]} (DEPOT)")
-            
-            # Print each customer stop
-            for loc_idx, orders in orders_by_loc.items():
-                loc_name = self.locations[loc_idx]
-                order_ids = [o['id'] for o in orders]
-                print(f"    → {loc_name} - Orders: {', '.join(str(x) for x in order_ids)}")
-            
-            total_orders += len(route['orders'])
-            total_load += load
+            # Print depot summary
+            if len(depot_routes) > 0:
+                depot_utilizations = [(r['load'] / self.vehicle_capacity) * 100 for r in depot_routes if len(r['orders']) > 0]
+                depot_avg_util = sum(depot_utilizations) / len(depot_utilizations) if depot_utilizations else 0.0
+                depot_load_factors = [r['load_factor'] for r in depot_routes if len(r['orders']) > 0]
+                depot_avg_lf = sum(depot_load_factors) / len(depot_load_factors) if depot_load_factors else 0.0
+                
+                print(f"\n{'-'*70}")
+                print(f"Depot {depot} Summary:")
+                print(f"  Orders: {depot_orders}")
+                print(f"  Load: {depot_load:,.0f} lbs")
+                print(f"  Average Utilization: {depot_avg_util:.1f}%")
+                print(f"  Average Load Factor: {depot_avg_lf:.4f}")
+                print(f"  Distance: {depot_distance:,.2f} miles")
+                print(f"  Linehaul Cost: ${depot_linehaul:,.2f}")
+                print(f"  Stop Charges: ${depot_stops:,.2f}")
+                print(f"  Total Depot Cost: ${depot_linehaul + depot_stops:,.2f}")
+                print(f"{'-'*70}")
         
         # Check for cross-vehicle duplicates
         unique_assigned = len(all_assigned_ids)
@@ -625,7 +700,10 @@ class CapacitatedTimeWindowACO:
             avg_utilization = 0.0
             avg_load_factor = 0.0
         
-        print(f"\nTotal Orders Assigned: {total_orders} (Unique: {unique_assigned}) of {len(self.orders)}")
+        print(f"\n{'='*70}")
+        print("OVERALL SUMMARY")
+        print(f"{'='*70}")
+        print(f"Total Orders Assigned: {total_orders} (Unique: {unique_assigned}) of {len(self.orders)}")
         print(f"Total Load: {total_load:,.0f} lbs")
         print(f"Average Utilization: {avg_utilization:.1f}%")
         print(f"Average Load Factor: {avg_load_factor:.4f}")
@@ -646,18 +724,23 @@ class CapacitatedTimeWindowACO:
             
             vehicle_id = route['vehicle_id'] + 1
             
+            # Get depot for this route
+            route_depot = route.get('depot', self.depots[0])
+            depot_idx = self.loc_to_idx[route_depot]
+            
             # Calculate total load for this route
             total_route_load = sum(o['weight'] for o in route['orders'])
             
             # Track current load on vehicle (starts at total, decreases with each delivery)
             current_load = total_route_load
-            prev_idx = self.depot_idx
+            prev_idx = depot_idx
             
             # Add depot as first stop
             rows.append({
                 'vehicle_id': vehicle_id,
+                'depot': route_depot,
                 'sequence': 1,
-                'location': self.locations[self.depot_idx],
+                'location': route_depot,
                 'orders': '',
                 'num_orders': 0,
                 'load_demanded': 0.0,
@@ -716,6 +799,7 @@ class CapacitatedTimeWindowACO:
                 
                 rows.append({
                     'vehicle_id': vehicle_id,
+                    'depot': route_depot,
                     'sequence': seq_num,
                     'location': loc_name,
                     'orders': ', '.join(str(x) for x in order_ids),

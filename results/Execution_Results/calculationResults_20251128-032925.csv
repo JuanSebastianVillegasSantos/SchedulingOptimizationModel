@@ -1,0 +1,5 @@
+vehicle_id,sequence,location,orders,num_orders,load_demanded,load_transported,distance_traveled,cost_per_mile,linehaul_cost,stop_cost,total_leg_cost
+1,1,"TOPPENISH, WA, 98948",,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+1,2,"YAKIMA, WA, 98903",3241781,1,1930.0,1930.0,20.22,280.3872403560831,5669.43,200.0,5869.43
+2,1,"JEROME, ID, 83338",,0,0.0,0.0,0.0,0.0,0.0,0.0,0.0
+2,2,"SALT LAKE CITY, UT, 84104",3248295,1,2128.0,2128.0,225.4,37.742457852706295,8507.15,200.0,8707.15

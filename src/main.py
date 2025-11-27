@@ -628,10 +628,10 @@ def main():
         #success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders() and process_depots_list()
         
         # Test multi-depot changes
-        success = test_multi_depot_changes()
+        #success = test_multi_depot_changes()
         
         # Run optimization
-        #success = run_optimization()
+        success = run_optimization()
         #success = Tune_Model()
 
         # End timing
