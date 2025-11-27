@@ -508,10 +508,10 @@ def main():
         # main program logic here
         ## Execute the orders processing function
         #success = process_orders() and process_ServiceTimes() and process_stop_charges() and process_time_windows() and create_demands()
-        #success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders() and process_depots_list()
+        success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders() and process_depots_list()
         
         # Run optimization
-        success = run_optimization()
+        #success = run_optimization()
         #success = Tune_Model()
 
         # End timing

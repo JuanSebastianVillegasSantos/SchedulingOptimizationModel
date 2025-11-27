@@ -227,6 +227,14 @@ def create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_w
         )
         inputs_df = inputs_df.merge(order_ids_df, on='DestCityStateZip', how='left')
         
+        # Identify origin depot for each destination (group by destination to get origin)
+        order_ids_orig_df = (
+            orders_df.groupby('DestCityStateZip')['OrigCityStateZip']
+            .first()  # Get the origin depot for this destination
+            .reset_index(name='OrigCityStateZip')
+        )
+        inputs_df = inputs_df.merge(order_ids_orig_df, on='DestCityStateZip', how='left')
+        
         # Add depot row
         params = dict(zip(
             parameters_df['Parameter'].str.strip(),

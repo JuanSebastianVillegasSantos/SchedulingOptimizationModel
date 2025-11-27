@@ -92,7 +92,6 @@ class CapacitatedTimeWindowACO:
         self.n_vehicles = int(np.ceil(total_demand / self.vehicle_capacity))
         
         print(f"  ✓ Depots: {self.depots}")
-        print(f"  ✓ Primary depot: {self.depot}")
         print(f"  ✓ Vehicle capacity: {self.vehicle_capacity} lbs")
         print(f"  ✓ Total demand: {total_demand:.0f} lbs")
         print(f"  ✓ Vehicles needed: {self.n_vehicles}")
