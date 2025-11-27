@@ -19,15 +19,17 @@ class CapacitatedTimeWindowACO:
         self,
         model_inputs: pd.DataFrame,
         model_parameters: pd.DataFrame,
-        distances_df: pd.DataFrame
+        distances_df: pd.DataFrame,
+        depots: List[str]
     ):
         """
         Initialize ACO solver.
         
         Args:
             model_inputs: Contains destinations, demands, time windows, service times, OrderIds
-            model_parameters: Contains ACO params, vehicle capacity, depot location
+            model_parameters: Contains ACO params, vehicle capacity
             distances_df: Contains origin-destination pairs with costs and travel times
+            depots: List of depot locations
         """
         print("\n" + "="*70)
         print("INITIALIZING ANT COLONY OPTIMIZATION SOLVER")
@@ -36,6 +38,10 @@ class CapacitatedTimeWindowACO:
         self.model_inputs = model_inputs.copy()
         self.model_parameters = model_parameters.copy()
         self.distances_df = distances_df.copy()
+        self.depots = depots
+        
+        # For backwards compatibility, keep self.depot as the first depot
+        self.depot = self.depots[0] if self.depots else ''
         
         # Step 1: Extract parameters
         self._extract_parameters()
@@ -80,13 +86,13 @@ class CapacitatedTimeWindowACO:
         
         # Vehicle parameters
         self.vehicle_capacity = float(params.get('vehicle_capacity', 40000))
-        self.depot = str(params.get('Depot', '')).strip()
         
         # Calculate number of vehicles needed
         total_demand = self.model_inputs['TotalDemandWeight'].sum()
         self.n_vehicles = int(np.ceil(total_demand / self.vehicle_capacity))
         
-        print(f"  ✓ Depot: {self.depot}")
+        print(f"  ✓ Depots: {self.depots}")
+        print(f"  ✓ Primary depot: {self.depot}")
         print(f"  ✓ Vehicle capacity: {self.vehicle_capacity} lbs")
         print(f"  ✓ Total demand: {total_demand:.0f} lbs")
         print(f"  ✓ Vehicles needed: {self.n_vehicles}")

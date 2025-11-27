@@ -360,12 +360,15 @@ def run_optimization():
         time_windows_df = read_time_windows_from_excel(excel_file_path)
         parameters_df = read_parameters_model(excel_file_path)
         distances_df = read_OD_Pairs(excel_file_path)
+        depots_list = read_depots_list(excel_file_path)
 
         # Check if all dataframes loaded successfully
         if orders_df is None or service_times_df is None or stop_charges_df is None or time_windows_df is None:
             raise Exception("One or more input dataframes could not be loaded.")
         if parameters_df is None or distances_df is None:
             raise Exception("Parameters or distances dataframe could not be loaded.")
+        if depots_list is None or len(depots_list) == 0:
+            raise Exception("Depots list could not be loaded or is empty.")
 
         # Create model inputs dataframe
         print("\nCreating model inputs...")
@@ -385,7 +388,8 @@ def run_optimization():
         solver = CapacitatedTimeWindowACO(
             model_inputs=model_inputs,
             model_parameters=parameters_df,
-            distances_df=distances_df
+            distances_df=distances_df,
+            depots=depots_list
         )
 
         # Run optimization
@@ -452,12 +456,15 @@ def Tune_Model():
         time_windows_df = read_time_windows_from_excel(excel_file_path)
         parameters_df = read_parameters_model(excel_file_path)
         distances_df = read_OD_Pairs(excel_file_path)
+        depots_list = read_depots_list(excel_file_path)
 
         # Check if all dataframes loaded successfully
         if orders_df is None or service_times_df is None or stop_charges_df is None or time_windows_df is None:
             raise Exception("One or more input dataframes could not be loaded.")
         if parameters_df is None or distances_df is None:
             raise Exception("Parameters or distances dataframe could not be loaded.")
+        if depots_list is None or len(depots_list) == 0:
+            raise Exception("Depots list could not be loaded or is empty.")
 
         # Create model inputs dataframe
         print("\nCreating model inputs...")
@@ -469,7 +476,8 @@ def Tune_Model():
             exact_model_cost=exact_model_cost,
             model_inputs=model_inputs,
             distances_df=distances_df,
-            base_parameters_df=parameters_df
+            base_parameters_df=parameters_df,
+            depots=depots_list
         )
         
         # Display final results
@@ -500,10 +508,10 @@ def main():
         # main program logic here
         ## Execute the orders processing function
         #success = process_orders() and process_ServiceTimes() and process_stop_charges() and process_time_windows() and create_demands()
-        success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders() and process_depots_list()
+        #success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders() and process_depots_list()
         
         # Run optimization
-        #success = run_optimization()
+        success = run_optimization()
         #success = Tune_Model()
 
         # End timing
