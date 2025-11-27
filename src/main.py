@@ -569,14 +569,28 @@ def test_multi_depot_changes():
             print(f"\n✓ orders_by_depot structure created")
             for depot in solver.depots:
                 depot_orders = solver.orders_by_depot.get(depot, [])
-                print(f"  - Depot '{depot}': {len(depot_orders)} orders")
+                print(f"\n  - Depot '{depot}': {len(depot_orders)} orders")
                 if len(depot_orders) > 0:
-                    sample_order = depot_orders[0]
-                    print(f"    Sample order keys: {list(sample_order.keys())}")
-                    if 'origin_depot' in sample_order:
-                        print(f"    ✓ Order has 'origin_depot' field: {sample_order['origin_depot']}")
-                    if 'origin_depot_idx' in sample_order:
-                        print(f"    ✓ Order has 'origin_depot_idx' field: {sample_order['origin_depot_idx']}")
+                    # Show first 3 orders for this depot
+                    print(f"    First {min(3, len(depot_orders))} orders:")
+                    for i, order in enumerate(depot_orders[:3]):
+                        print(f"      Order {i+1}:")
+                        print(f"        - id: {order.get('id')}")
+                        print(f"        - internal_id: {order.get('internal_id')}")
+                        print(f"        - location: {order.get('location')}")
+                        print(f"        - location_idx: {order.get('location_idx')}")
+                        print(f"        - weight: {order.get('weight'):.2f} lbs")
+                        print(f"        - origin_depot: {order.get('origin_depot')}")
+                        print(f"        - origin_depot_idx: {order.get('origin_depot_idx')}")
+                    
+                    # Verify all orders have the correct origin depot
+                    incorrect_depot = [o for o in depot_orders if o.get('origin_depot') != depot]
+                    if incorrect_depot:
+                        print(f"    ⚠ WARNING: {len(incorrect_depot)} orders have incorrect origin depot!")
+                    else:
+                        print(f"    ✓ All {len(depot_orders)} orders correctly assigned to this depot")
+        else:
+            print(f"\n⚠ WARNING: orders_by_depot structure NOT found!")
 
         print("\n" + "="*70)
         print("MULTI-DEPOT IMPLEMENTATION TEST COMPLETE")
