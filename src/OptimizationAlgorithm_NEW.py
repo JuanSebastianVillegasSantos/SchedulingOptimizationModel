@@ -52,7 +52,10 @@ class CapacitatedTimeWindowACO:
         # Step 3: Build orders structure
         self._build_orders()
         
-        # Step 4: Initialize pheromones
+        # Step 4: Calculate vehicles per depot
+        self._calculate_vehicles_per_depot()
+        
+        # Step 5: Initialize pheromones
         self._initialize_pheromones()
         
         print("\n" + "="*70)
@@ -276,9 +279,33 @@ class CapacitatedTimeWindowACO:
             depot_weight = sum(o['weight'] for o in self.orders_by_depot[depot])
             print(f"  ✓ Depot '{depot}': {depot_order_count} orders, {depot_weight:,.0f} lbs total weight")
     
+    def _calculate_vehicles_per_depot(self):
+        """Calculate demand and required vehicles for each depot."""
+        print("\n[3.5/4] Calculating vehicles per depot...")
+        
+        # Calculate demand per depot
+        self.depot_demands = {}
+        for depot in self.depots:
+            depot_orders = [o for o in self.orders if o['origin_depot'] == depot]
+            total_demand = sum(o['weight'] for o in depot_orders)
+            self.depot_demands[depot] = total_demand
+        
+        # Calculate vehicles per depot
+        self.vehicles_per_depot = {}
+        for depot, demand in self.depot_demands.items():
+            n_vehicles = int(np.ceil(demand / self.vehicle_capacity))
+            self.vehicles_per_depot[depot] = n_vehicles
+        
+        # Calculate total vehicles
+        self.n_vehicles = sum(self.vehicles_per_depot.values())
+        
+        print(f"  ✓ Total vehicles needed: {self.n_vehicles}")
+        for depot in self.depots:
+            print(f"  ✓ Depot '{depot}': {self.vehicles_per_depot[depot]} vehicles, {self.depot_demands[depot]:,.0f} lbs demand")
+    
     def _initialize_pheromones(self):
         """Initialize pheromone matrix."""
-        print("\n[4/4] Initializing pheromones...")
+        print("\n[5/5] Initializing pheromones...")
         
         self.pheromones = np.ones((self.n_locations, self.n_locations)) * self.pheromone_intensity
         

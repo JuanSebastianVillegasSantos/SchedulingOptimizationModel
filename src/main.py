@@ -564,6 +564,17 @@ def test_multi_depot_changes():
         print(f"✓ Number of locations: {solver.n_locations}")
         print(f"✓ Number of customers: {len(solver.customers)}")
         
+        # Check vehicles per depot
+        if hasattr(solver, 'vehicles_per_depot'):
+            print(f"\n✓ vehicles_per_depot structure created")
+            print(f"✓ Total vehicles: {solver.n_vehicles}")
+            for depot in solver.depots:
+                vehicles = solver.vehicles_per_depot.get(depot, 0)
+                demand = solver.depot_demands.get(depot, 0)
+                print(f"  - Depot '{depot}': {vehicles} vehicles, {demand:,.0f} lbs demand")
+        else:
+            print(f"\n⚠ WARNING: vehicles_per_depot structure NOT found!")
+        
         # Check orders_by_depot
         if hasattr(solver, 'orders_by_depot'):
             print(f"\n✓ orders_by_depot structure created")
