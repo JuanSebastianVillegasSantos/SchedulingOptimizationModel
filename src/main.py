@@ -20,6 +20,7 @@ from src.dataProcessor import create_demands_list
 from src.dataProcessor import create_inputs_dataframe
 from src.dataProcessor import read_parameters_model
 from src.dataProcessor import read_OD_Pairs
+from src.dataProcessor import read_depots_list
 
 ## Optimization Algorithm
 from src.OptimizationAlgorithm_NEW import CapacitatedTimeWindowACO
@@ -302,6 +303,39 @@ def process_OD_Pairs():
         print(f"ERROR in process_OD_Pairs: {e}")
         return False
 
+def process_depots_list():
+    """Execute the depots list reading function and handle results"""
+    try:
+        # Get the path to Interface.xlsm (assuming it's in the root folder)
+        current_dir = os.path.dirname(__file__)
+        root_dir = os.path.dirname(current_dir)
+        excel_file_path = os.path.join(root_dir, "Interface.xlsm")
+
+        print(f"Looking for Excel file at: {excel_file_path}")
+
+        # Check if file exists
+        if not os.path.exists(excel_file_path):
+            raise FileNotFoundError(f"Interface.xlsm not found at: {excel_file_path}")
+
+        # Read depots list from Excel
+        depots_list = read_depots_list(excel_file_path)
+
+        if depots_list is not None:
+            print("\n" + "="*50)
+            print("DEPOTS LIST SUCCESSFULLY LOADED")
+            print("="*50)
+            print(f"Number of depots: {len(depots_list)}")
+            print("First 5 depots:")
+            print(depots_list)
+            return True
+        else:
+            return False
+
+    except Exception as e:
+        print(f"ERROR in process_depots_list: {e}")
+        return False
+
+
 # Optimization function
 
 def run_optimization():
@@ -466,10 +500,10 @@ def main():
         # main program logic here
         ## Execute the orders processing function
         #success = process_orders() and process_ServiceTimes() and process_stop_charges() and process_time_windows() and create_demands()
-        #success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders()
+        success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders() and process_depots_list()
         
         # Run optimization
-        success = run_optimization()
+        #success = run_optimization()
         #success = Tune_Model()
 
         # End timing

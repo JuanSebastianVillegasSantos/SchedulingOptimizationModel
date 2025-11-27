@@ -268,12 +268,13 @@ def create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_w
 def read_parameters_model(file_path):
     """
     Read model parameters from a specified Excel file.
+    Excludes the last row from the parameters.
     
     Args:
         file_path: Path to the Excel file containing parameters
         
     Returns:
-        DataFrame with model parameters
+        DataFrame with model parameters (excluding last row)
     """
     try:
         if not os.path.exists(file_path):
@@ -287,11 +288,55 @@ def read_parameters_model(file_path):
             engine='openpyxl'
         )
         
-        print(f"Successfully read parameters from Excel file")
+        # Exclude the last row
+        if len(parameters_df) > 0:
+            parameters_df = parameters_df.iloc[:-1]
+        
+        # Remove blank columns
+        parameters_df = parameters_df.dropna(axis=1, how='all')
+        
+        print(f"Successfully read {len(parameters_df)} parameters from Excel file (excluding last row)")
         return parameters_df
         
     except Exception as e:
         raise Exception(f"Failed to read model parameters from Excel file: {str(e)}")
+
+def read_depots_list(file_path):
+    """
+    Read the list of depots from the last row of the Parameters tab.
+    
+    Args:
+        file_path: Path to the Excel file containing parameters
+        
+    Returns:
+        List of depot locations (non-null values from the last row)
+    """
+    try:
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"Excel file not found: {file_path}")
+        
+        print(f"Reading depots from Parameters tab in: {file_path}")
+        
+        parameters_df = pd.read_excel(
+            file_path,
+            sheet_name='Parameters',
+            engine='openpyxl'
+        )
+        
+        # Get the last row
+        if len(parameters_df) == 0:
+            raise ValueError("Parameters sheet is empty")
+        
+        last_row = parameters_df.iloc[-1]
+        
+        # Extract non-null values from the last row
+        depots_list = [value for value in last_row if pd.notna(value)][1:]
+        
+        print(f"Successfully read {len(depots_list)} depots from Excel file")
+        return depots_list
+        
+    except Exception as e:
+        raise Exception(f"Failed to read depots list from Excel file: {str(e)}")
 
 def read_OD_Pairs(file_path):
     """
