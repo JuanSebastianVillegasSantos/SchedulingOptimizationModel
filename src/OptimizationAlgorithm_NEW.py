@@ -421,34 +421,46 @@ class CapacitatedTimeWindowACO:
         assigned_in_route = set()
         visited_locations = set()  # Track unique locations for stop charges
         
+        # Debug: Track why orders are rejected
+        debug_first_iteration = len(assigned_in_route) == 0
+        
         # Build route
         while True:
             # Build candidate list - only consider orders still in pool AND not yet in this route
             candidates = []
+            rejected_reasons = {'not_in_pool': 0, 'in_route': 0, 'wrong_depot': 0, 'is_depot': 0, 
+                              'unreachable': 0, 'capacity': 0, 'time_window': 0}
+            
             for order in self.orders:
                 # Skip if already assigned globally or in this route
                 if order['internal_id'] not in remaining_order_ids:
+                    rejected_reasons['not_in_pool'] += 1
                     continue
                 if order['internal_id'] in assigned_in_route:
+                    rejected_reasons['in_route'] += 1
                     continue
                 
                 # Skip if order is not from this depot
                 if order['origin_depot_idx'] != depot_idx:
+                    rejected_reasons['wrong_depot'] += 1
                     continue
                 
                 dest_idx = order['location_idx']
                 
                 # Skip all depot locations
                 if dest_idx in self.depot_indices:
+                    rejected_reasons['is_depot'] += 1
                     continue
                 
                 # Check reachability
                 travel_cost = self.cost_matrix[current_idx, dest_idx]
                 if travel_cost >= 1e9:
+                    rejected_reasons['unreachable'] += 1
                     continue
                 
                 # Check capacity
                 if order['weight'] > remaining_capacity:
+                    rejected_reasons['capacity'] += 1
                     continue
                 
                 # Check time window
@@ -457,11 +469,23 @@ class CapacitatedTimeWindowACO:
                 window_end = self.time_windows[dest_idx, 1]
                 
                 if arrival > window_end:
+                    rejected_reasons['time_window'] += 1
                     continue
                 
                 candidates.append((order, dest_idx, travel_cost, arrival))
             
+            # Debug output - show all iterations now to see what's happening
+            print(f"\n  [DEBUG] Vehicle {vehicle_idx + 1}, Iteration {len(assigned_in_route) + 1}, Depot {self.locations[depot_idx]}:")
+            print(f"    Remaining orders in pool: {len(remaining_order_ids)}")
+            print(f"    Orders assigned in this route so far: {len(assigned_in_route)}")
+            print(f"    Candidates found: {len(candidates)}")
+            print(f"    Rejection reasons: {rejected_reasons}")
+            print(f"    Remaining capacity: {remaining_capacity:.0f} lbs")
+            print(f"    Current time: {current_time:.2f}")
+            print(f"    Current location: {self.locations[current_idx]}")
+            
             if not candidates:
+                print(f"    >>> NO CANDIDATES - Breaking route construction")
                 break
             
             # Score with pheromone and heuristic
@@ -490,13 +514,15 @@ class CapacitatedTimeWindowACO:
             # Calculate distance for this leg
             leg_distance = self.distance_matrix[current_idx, dest_idx]
             
-            # Add order to route and mark as assigned in this route
+            # Add order to route and mark as assigned
             route['orders'].append(order)
             route['load'] += order['weight']
             route['linehaul_cost'] += travel_cost
             route['distance'] += leg_distance
             
+            # Remove from global pool and mark in this route
             assigned_in_route.add(order['internal_id'])
+            remaining_order_ids.remove(order['internal_id'])  # CRITICAL: Remove from global pool
             
             # Add stop charge if first time visiting this location
             if dest_idx not in visited_locations:
