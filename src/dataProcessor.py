@@ -243,6 +243,43 @@ def create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_w
         
         depot_rows = []
         for depot_location in depots_list:
+            # Default earliest depot start time
+            min_a = 0.0
+
+            # If orders have an early pickup datetime column, compute the
+            # minimum (earliest) value for orders originating from this depot
+            if depot_location and 'DateTimeUtc_EarlyPickup' in orders_df.columns:
+                # Helper to convert various datetime representations to Excel serial date
+                def convert_to_excel_date(val):
+                    if pd.isna(val):
+                        return None
+                    # pandas Timestamp
+                    if isinstance(val, (pd.Timestamp, pd._libs.tslibs.timestamps.Timestamp)):
+                        return (val - pd.Timestamp('1899-12-30')).total_seconds() / 86400
+                    # Numeric already (Excel serial or float)
+                    if isinstance(val, (float, int)):
+                        try:
+                            return float(val)
+                        except:
+                            return None
+                    # Try parsing
+                    try:
+                        dt = pd.to_datetime(val)
+                        return (dt - pd.Timestamp('1899-12-30')).total_seconds() / 86400
+                    except:
+                        return None
+
+                # Filter orders for this depot's origin if the column exists
+                try:
+                    depot_orders_series = orders_df.loc[orders_df['OrigCityStateZip'] == depot_location, 'DateTimeUtc_EarlyPickup']
+                except Exception:
+                    depot_orders_series = orders_df['DateTimeUtc_EarlyPickup']
+
+                converted_dates = depot_orders_series.apply(convert_to_excel_date)
+                min_early_pickup = converted_dates.min()
+                if pd.notna(min_early_pickup):
+                    min_a = float(min_early_pickup)
+
             depot_row = pd.DataFrame([{
                 'DestCityStateZip': depot_location,
                 'CityNameDest': None,
@@ -255,7 +292,7 @@ def create_inputs_dataframe(orders_df, service_times_df, stop_charges_df, time_w
                 'TotalDemandPieces': 0,
                 'ServiceTimes': 0,
                 'Stop Charge': 0,
-                'a': 0,
+                'a': min_a,
                 'b': max_time_window,
                 'OrderIds': [],
                 'OrigCityStateZip': depot_location  # Depot's origin is itself

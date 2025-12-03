@@ -384,7 +384,7 @@ class CapacitatedTimeWindowACO:
                     route['depot'] = depot  # Mark route's depot
                     routes.append(route)
                     # Total cost = linehaul cost + stop charges
-                    total_cost += route['linehaul_cost'] + route['stop_charges']
+                    total_cost += route['linehaul_cost'] + route['stop_charges'] + route.get('late_cost', 0.0)
                     vehicle_counter += 1
                 
                 # Stop if all orders from this depot are assigned
@@ -409,6 +409,10 @@ class CapacitatedTimeWindowACO:
             'distance': 0.0,
             'linehaul_cost': 0.0,
             'stop_charges': 0.0,
+            'late_cost': 0.0,
+            'total_lateness': 0.0,
+            'num_late_stops': 0,
+            'last_lateness': 0.0,
             'load_factor': 0.0,
             'load_distance_product': 0.0  # Sum of (load_transported × distance) for each leg
         }
@@ -463,26 +467,74 @@ class CapacitatedTimeWindowACO:
                     rejected_reasons['capacity'] += 1
                     continue
                 
-                # Check time window
+                # Check time window (do not reject late arrivals here)
                 travel_time = self.time_matrix[current_idx, dest_idx]
                 arrival = current_time + travel_time
                 window_end = self.time_windows[dest_idx, 1]
-                
-                if arrival > window_end:
-                    rejected_reasons['time_window'] += 1
-                    continue
-                
+
+                # Append candidate regardless of lateness; lateness will be penalized when added to route
                 candidates.append((order, dest_idx, travel_cost, arrival))
             
-            # Debug output - show all iterations now to see what's happening
+            # Debug output - show timing details for this iteration
             print(f"\n  [DEBUG] Vehicle {vehicle_idx + 1}, Iteration {len(assigned_in_route) + 1}, Depot {self.locations[depot_idx]}:")
             print(f"    Remaining orders in pool: {len(remaining_order_ids)}")
             print(f"    Orders assigned in this route so far: {len(assigned_in_route)}")
+            if assigned_in_route:
+                assigned_order_ids = [o['id'] for o in self.orders if o['internal_id'] in assigned_in_route]
+                print(f"    Assigned order IDs: {assigned_order_ids}")
             print(f"    Candidates found: {len(candidates)}")
             print(f"    Rejection reasons: {rejected_reasons}")
             print(f"    Remaining capacity: {remaining_capacity:.0f} lbs")
-            print(f"    Current time: {current_time:.2f}")
+            print(f"    Current time (start of iteration): {current_time:.2f}")
             print(f"    Current location: {self.locations[current_idx]}")
+
+            # Print detailed timing for each candidate
+            if candidates:
+                print(f"    Candidates timing details:")
+                for idx, (order, dest_idx, travel_cost, arrival) in enumerate(candidates, start=1):
+                    travel_time = arrival - current_time
+                    window_start = self.time_windows[dest_idx, 0]
+                    window_end = self.time_windows[dest_idx, 1]
+                    service_time = self.service_times[dest_idx]
+                    # Do not wait for window start; arrival_time is raw arrival
+                    arrival_time = arrival
+                    departure_time = arrival_time + service_time
+                    lateness = max(0.0, arrival - window_end)
+                    print(f"      {idx}. Order {order['id']} -> {self.locations[dest_idx]}: travel_time={travel_time:.2f}, arrival={arrival:.2f}, window=[{window_start:.2f},{window_end:.2f}], lateness={lateness:.2f}, arrival_time={arrival_time:.2f}, service_time={service_time:.2f}, departure={departure_time:.2f}")
+            else:
+                # Show time window rejections details when there are no candidates
+                if rejected_reasons['time_window'] > 0:
+                    print(f"    Time window rejections details:")
+                    for order in self.orders:
+                        if order['internal_id'] not in remaining_order_ids:
+                            continue
+                        if order['internal_id'] in assigned_in_route:
+                            continue
+                        if order['origin_depot_idx'] != depot_idx:
+                            continue
+
+                        dest_idx = order['location_idx']
+                        if dest_idx in self.depot_indices:
+                            continue
+
+                        travel_cost = self.cost_matrix[current_idx, dest_idx]
+                        if travel_cost >= 1e9:
+                            continue
+
+                        if order['weight'] > remaining_capacity:
+                            continue
+
+                        travel_time = self.time_matrix[current_idx, dest_idx]
+                        arrival = current_time + travel_time
+                        window_start = self.time_windows[dest_idx, 0]
+                        window_end = self.time_windows[dest_idx, 1]
+                        service_time = self.service_times[dest_idx]
+                        # Do not wait for window start; arrival_time is raw arrival
+                        arrival_time = arrival
+                        departure_time = arrival_time + service_time
+
+                        if arrival > window_end:
+                            print(f"      Order {order['id']} to {order['location']}: travel_time={travel_time:.2f}, arrival={arrival:.2f}, window=[{window_start:.2f}, {window_end:.2f}], arrival_time={arrival_time:.2f}, service_time={service_time:.2f}, departure={departure_time:.2f}")
             
             if not candidates:
                 print(f"    >>> NO CANDIDATES - Breaking route construction")
@@ -510,6 +562,17 @@ class CapacitatedTimeWindowACO:
                         break
             
             order, dest_idx, travel_cost, arrival = candidates[choice]
+
+            # Print selection timing details for the chosen candidate
+            travel_time = arrival - current_time
+            window_start = self.time_windows[dest_idx, 0]
+            window_end = self.time_windows[dest_idx, 1]
+            service_time = self.service_times[dest_idx]
+            # Do not wait for window start; arrival_time is raw arrival
+            arrival_time = arrival
+            departure_time = arrival_time + service_time
+            lateness = max(0.0, arrival - window_end)
+            print(f"    Selected Order {order['id']} -> {self.locations[dest_idx]}: travel_time={travel_time:.2f}, arrival={arrival:.2f}, window=[{window_start:.2f},{window_end:.2f}], lateness={lateness:.2f}, arrival_time={arrival_time:.2f}, service_time={service_time:.2f}, departure={departure_time:.2f}")
             
             # Calculate distance for this leg
             leg_distance = self.distance_matrix[current_idx, dest_idx]
@@ -519,6 +582,14 @@ class CapacitatedTimeWindowACO:
             route['load'] += order['weight']
             route['linehaul_cost'] += travel_cost
             route['distance'] += leg_distance
+            # Apply lateness penalty if arrival is after window_end
+            window_end = self.time_windows[dest_idx, 1]
+            lateness = max(0.0, arrival - window_end)
+            if lateness > 0:
+                route['num_late_stops'] += 1
+                route['late_cost'] += 100.0
+                route['total_lateness'] += lateness
+                route['last_lateness'] = lateness
             
             # Remove from global pool and mark in this route
             assigned_in_route.add(order['internal_id'])
@@ -529,11 +600,11 @@ class CapacitatedTimeWindowACO:
                 route['stop_charges'] += self.stop_charges[dest_idx]
                 visited_locations.add(dest_idx)
             
-            # Update state
-            arrival_time = max(arrival, self.time_windows[dest_idx, 0])
+            # Update state - do NOT wait for window start (no stalling)
+            arrival_time = arrival
             service_time = self.service_times[dest_idx]
             departure_time = arrival_time + service_time
-            
+
             current_idx = dest_idx
             current_time = departure_time
             remaining_capacity -= order['weight']
@@ -651,6 +722,8 @@ class CapacitatedTimeWindowACO:
                 print(f"  Linehaul Cost: ${route['linehaul_cost']:,.2f}")
                 print(f"  Stop Charges: ${route['stop_charges']:,.2f}")
                 print(f"  Total Route Cost: ${route['linehaul_cost'] + route['stop_charges']:,.2f}")
+                print(f"  Late Cost: ${route.get('late_cost', 0.0):,.2f}")
+                print(f"  Last Lateness (arrival - window_end): {route.get('last_lateness', 0.0):.2f}")
                 print(f"  Route:")
                 
                 # Check for duplicates within this route
