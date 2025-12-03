@@ -19,6 +19,7 @@ from src.dataProcessor import read_time_windows_from_excel
 from src.dataProcessor import create_demands_list
 from src.dataProcessor import create_inputs_dataframe
 from src.dataProcessor import read_parameters_model
+from src.dataProcessor import read_late_penalty_from_excel
 from src.dataProcessor import read_OD_Pairs
 from src.dataProcessor import read_depots_list
 
@@ -362,6 +363,7 @@ def run_optimization():
         stop_charges_df = read_stop_charges_from_excel(excel_file_path)
         time_windows_df = read_time_windows_from_excel(excel_file_path)
         parameters_df = read_parameters_model(excel_file_path)
+        late_penalty = read_late_penalty_from_excel(excel_file_path)
         distances_df = read_OD_Pairs(excel_file_path)
         depots_list = read_depots_list(excel_file_path)
 
@@ -392,7 +394,8 @@ def run_optimization():
             model_inputs=model_inputs,
             model_parameters=parameters_df,
             distances_df=distances_df,
-            depots=depots_list
+            depots=depots_list,
+            late_penalty=late_penalty
         )
 
         # Run optimization

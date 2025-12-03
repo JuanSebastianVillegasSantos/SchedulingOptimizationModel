@@ -383,6 +383,43 @@ def read_depots_list(file_path):
     except Exception as e:
         raise Exception(f"Failed to read depots list from Excel file: {str(e)}")
 
+def read_late_penalty_from_excel(file_path):
+    """
+    Read the Late_Penalty value from the Parameters tab in Interface.xlsm.
+    
+    Args:
+        file_path: Path to the Excel file.
+        
+    Returns:
+        The value of Late_Penalty, or a default of 100.0 if not found.
+    """
+    try:
+        if not os.path.exists(file_path):
+            raise FileNotFoundError(f"Excel file not found: {file_path}")
+        
+        print(f"Reading Late_Penalty from Parameters tab in: {file_path}")
+        
+        parameters_df = pd.read_excel(
+            file_path,
+            sheet_name='Parameters',
+            engine='openpyxl'
+        )
+        
+        # Find the 'Late_Penalty' parameter and return its value
+        penalty_row = parameters_df[parameters_df['Parameter'] == 'Late_Penalty']
+        if not penalty_row.empty:
+            penalty_value = pd.to_numeric(penalty_row['Value'].iloc[0], errors='coerce')
+            if pd.notna(penalty_value):
+                print(f"Found Late_Penalty: {penalty_value}")
+                return penalty_value
+        
+        print("Late_Penalty not found or invalid in Parameters tab, using default value of 100.0")
+        return 100.0  # Default value
+        
+    except Exception as e:
+        print(f"Failed to read Late_Penalty from Excel file, using default value of 100.0. Error: {str(e)}")
+        return 100.0
+
 def read_OD_Pairs(file_path):
     """
     Read Origin-Destination pairs from a specified Excel file.
