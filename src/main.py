@@ -625,17 +625,20 @@ def main():
         # Start timing
         start_time = time.time()
         
-        # main program logic here
-        ## Execute the orders processing function
-        #success = process_orders() and process_ServiceTimes() and process_stop_charges() and process_time_windows() and create_demands()
-        #success = create_inputs_of_model() and process_parameters_model() and process_OD_Pairs() and process_orders() and process_depots_list()
+        # Ask user for action
+        print("\nWhat would you like to do?")
+        print("1. Run optimization")
+        print("2. Tune model parameters")
+        choice = input("Enter your choice (1 or 2): ")
         
-        # Test multi-depot changes
-        #success = test_multi_depot_changes()
-        
-        # Run optimization
-        success = run_optimization()
-        #success = Tune_Model()
+        success = False
+        if choice == '1':
+            success = run_optimization()
+        elif choice == '2':
+            success = Tune_Model()
+        else:
+            print("Invalid choice. Exiting.")
+            success = False
 
         # End timing
         end_time = time.time()

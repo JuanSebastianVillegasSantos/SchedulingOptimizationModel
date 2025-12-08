@@ -164,7 +164,7 @@ def generate_parameter_combinations(param_grid):
     return combinations_df
 
 
-def run_parameter_tuning(combinations_df, exact_model_cost, model_inputs, distances_df, base_parameters_df):
+def run_parameter_tuning(combinations_df, exact_model_cost, model_inputs, distances_df, base_parameters_df, depots, late_penalty=100.0):
     """
     Run optimization for each parameter combination and store results.
     
@@ -174,6 +174,8 @@ def run_parameter_tuning(combinations_df, exact_model_cost, model_inputs, distan
         model_inputs: Model inputs dataframe for optimization
         distances_df: Distance/cost matrix dataframe
         base_parameters_df: Base parameters dataframe (non-ACO parameters like depot, capacity)
+        depots: List of depot locations
+        late_penalty: Cost for late arrivals
     
     Returns:
         DataFrame with results including ACO cost and percentage difference
@@ -231,7 +233,9 @@ def run_parameter_tuning(combinations_df, exact_model_cost, model_inputs, distan
             solver = CapacitatedTimeWindowACO(
                 model_inputs=model_inputs,
                 model_parameters=params_df,
-                distances_df=distances_df
+                distances_df=distances_df,
+                depots=depots,
+                late_penalty=late_penalty
             )
             
             # Run optimization

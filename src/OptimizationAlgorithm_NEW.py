@@ -408,6 +408,7 @@ class CapacitatedTimeWindowACO:
         route = {
             'vehicle_id': vehicle_idx,
             'stops': [],
+            'stop_details': [],  # To store detailed info for each stop
             'orders': [],
             'load': 0.0,
             'distance': 0.0,
@@ -581,27 +582,48 @@ class CapacitatedTimeWindowACO:
             # Calculate distance for this leg
             leg_distance = self.distance_matrix[current_idx, dest_idx]
             
-            # Add order to route and mark as assigned
+            # Calculate lateness and penalty for this stop
+            stop_late_cost = 0.0
+            window_end = self.time_windows[dest_idx, 1]
+            lateness = max(0.0, arrival - window_end)
+            if lateness > 0:
+                stop_late_cost = self.late_penalty
+
+            # Calculate stop charge for this stop
+            stop_charge = 0.0
+            if dest_idx not in visited_locations:
+                stop_charge = self.stop_charges[dest_idx]
+
+            # Add order to route and update totals
             route['orders'].append(order)
             route['load'] += order['weight']
             route['linehaul_cost'] += travel_cost
             route['distance'] += leg_distance
-            # Apply lateness penalty if arrival is after window_end
-            window_end = self.time_windows[dest_idx, 1]
-            lateness = max(0.0, arrival - window_end)
+            route['late_cost'] += stop_late_cost
+            route['stop_charges'] += stop_charge
+            
             if lateness > 0:
                 route['num_late_stops'] += 1
-                route['late_cost'] += self.late_penalty
                 route['total_lateness'] += lateness
                 route['last_lateness'] = lateness
+
+            # Add detailed stop info for results export
+            route['stop_details'].append({
+                'order': order,
+                'dest_idx': dest_idx,
+                'linehaul_cost': travel_cost,
+                'stop_charge': stop_charge,
+                'late_cost': stop_late_cost,
+                'leg_distance': leg_distance,
+                'prev_idx': current_idx
+            })
             
             # Remove from global pool and mark in this route
             assigned_in_route.add(order['internal_id'])
             remaining_order_ids.remove(order['internal_id'])  # CRITICAL: Remove from global pool
             
-            # Add stop charge if first time visiting this location
+            # Add to visited locations for stop charge tracking
             if dest_idx not in visited_locations:
-                route['stop_charges'] += self.stop_charges[dest_idx]
                 visited_locations.add(dest_idx)
             
             # Update state - do NOT wait for window start (no stalling)
@@ -725,8 +747,8 @@ class CapacitatedTimeWindowACO:
                 print(f"  Load Factor: {route['load_factor']:.4f}")
                 print(f"  Linehaul Cost: ${route['linehaul_cost']:,.2f}")
                 print(f"  Stop Charges: ${route['stop_charges']:,.2f}")
-                print(f"  Total Route Cost: ${route['linehaul_cost'] + route['stop_charges']:,.2f}")
                 print(f"  Late Cost: ${route.get('late_cost', 0.0):,.2f}")
+                print(f"  Total Route Cost: ${route['linehaul_cost'] + route['stop_charges'] + route.get('late_cost', 0.0):,.2f}")
                 print(f"  Last Lateness (arrival - window_end): {route.get('last_lateness', 0.0):.2f}")
                 print(f"  Route:")
                 
@@ -826,19 +848,13 @@ class CapacitatedTimeWindowACO:
                 continue
             
             vehicle_id = route['vehicle_id'] + 1
-            
-            # Get depot for this route
             route_depot = route.get('depot', self.depots[0])
-            depot_idx = self.loc_to_idx[route_depot]
             
-            # Calculate total load for this route
+            # Calculate total load for this route to track load transported
             total_route_load = sum(o['weight'] for o in route['orders'])
-            
-            # Track current load on vehicle (starts at total, decreases with each delivery)
             current_load = total_route_load
-            prev_idx = depot_idx
             
-            # Add depot as first stop
+            # Add depot as the first stop in the results
             rows.append({
                 'vehicle_id': vehicle_id,
                 'depot': route_depot,
@@ -847,77 +863,78 @@ class CapacitatedTimeWindowACO:
                 'orders': '',
                 'num_orders': 0,
                 'load_demanded': 0.0,
-                'load_transported': 0.0,
+                'load_transported': current_load,
                 'distance_traveled': 0.0,
                 'cost_per_mile': 0.0,
                 'linehaul_cost': 0.0,
                 'stop_cost': 0.0,
+                'late_cost': 0.0,
                 'total_leg_cost': 0.0
             })
             
-            # Group orders by location
-            orders_by_loc = {}
-            for order in route['orders']:
-                loc_idx = order['location_idx']
-                if loc_idx not in orders_by_loc:
-                    orders_by_loc[loc_idx] = []
-                orders_by_loc[loc_idx].append(order)
-            
-            # Track visited locations for stop charges
-            visited_locations = set()
-            
-            # Add each customer stop
-            for seq_num, (loc_idx, orders) in enumerate(orders_by_loc.items(), start=2):
+            # Process each stop from the detailed list
+            for seq_num, stop_detail in enumerate(route['stop_details'], start=2):
+                order = stop_detail['order']
+                loc_idx = stop_detail['dest_idx']
                 loc_name = self.locations[loc_idx]
-                order_ids = [o['id'] for o in orders]
-                
-                # Calculate load demanded at this location
-                load_demanded = sum(o['weight'] for o in orders)
-                
-                # Calculate distance from previous location
-                distance_traveled = self.distance_matrix[prev_idx, loc_idx]
                 
                 # Get cost per mile from distances dataframe
-                # Find the matching origin-destination pair
                 cost_per_mile = 0.0
-                orig_key = self.locations[prev_idx]
+                orig_key = self.locations[stop_detail['prev_idx']]
                 dest_key = loc_name
-                
                 mask = (self.distances_df['OriginKey'] == orig_key) & (self.distances_df['DestKey'] == dest_key)
                 if mask.any():
                     cost_per_mile = self.distances_df.loc[mask, 'LinehaulPerMile'].iloc[0]
                 
-                # Calculate linehaul cost for this leg
-                linehaul_cost = cost_per_mile * distance_traveled
-                
-                # Calculate stop cost (only charged once per location)
-                if loc_idx not in visited_locations:
-                    stop_cost = self.stop_charges[loc_idx]
-                    visited_locations.add(loc_idx)
-                else:
-                    stop_cost = 0.0
-                
-                # Total leg cost
-                total_leg_cost = linehaul_cost + stop_cost
+                # Get costs for this leg
+                linehaul_cost = stop_detail['linehaul_cost']
+                stop_cost = stop_detail['stop_charge']
+                late_cost = stop_detail['late_cost']
+                total_leg_cost = linehaul_cost + stop_cost + late_cost
                 
                 rows.append({
                     'vehicle_id': vehicle_id,
                     'depot': route_depot,
                     'sequence': seq_num,
                     'location': loc_name,
-                    'orders': ', '.join(str(x) for x in order_ids),
-                    'num_orders': len(orders),
-                    'load_demanded': load_demanded,
+                    'orders': str(order['id']),
+                    'num_orders': 1,
+                    'load_demanded': order['weight'],
                     'load_transported': current_load,
-                    'distance_traveled': distance_traveled,
+                    'distance_traveled': stop_detail['leg_distance'],
                     'cost_per_mile': cost_per_mile,
                     'linehaul_cost': linehaul_cost,
                     'stop_cost': stop_cost,
+                    'late_cost': late_cost,
                     'total_leg_cost': total_leg_cost
                 })
                 
-                # Reduce load after delivery
-                current_load -= load_demanded
-                prev_idx = loc_idx
+                # Reduce load after delivery for the next leg
+                current_load -= order['weight']
         
-        return pd.DataFrame(rows)
+        # Consolidate rows by location since multiple orders can go to the same place
+        if not rows:
+            return pd.DataFrame()
+
+        final_df = pd.DataFrame(rows)
+        
+        # Group by vehicle, sequence, and location to merge orders for the same stop
+        agg_functions = {
+            'depot': 'first',
+            'orders': lambda x: ', '.join(x),
+            'num_orders': 'sum',
+            'load_demanded': 'sum',
+            'load_transported': 'first', # Load is the same for all orders on the same leg
+            'distance_traveled': 'first',
+            'cost_per_mile': 'first',
+            'linehaul_cost': 'first',
+            'stop_cost': 'first',
+            'late_cost': 'sum', # Sum late costs if multiple late orders go to same stop
+            'total_leg_cost': 'sum'
+        }
+        
+        # Correctly sum total_leg_cost after grouping
+        grouped_df = final_df.groupby(['vehicle_id', 'sequence', 'location']).agg(agg_functions).reset_index()
+        grouped_df['total_leg_cost'] = grouped_df['linehaul_cost'] + grouped_df['stop_cost'] + grouped_df['late_cost']
+
+        return grouped_df.sort_values(['vehicle_id', 'sequence']).reset_index(drop=True)
