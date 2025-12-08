@@ -164,7 +164,7 @@ def generate_parameter_combinations(param_grid):
     return combinations_df
 
 
-def run_parameter_tuning(combinations_df, exact_model_cost, model_inputs, distances_df, base_parameters_df, depots, late_penalty=100.0):
+def run_parameter_tuning(combinations_df, exact_model_cost, model_inputs, distances_df, base_parameters_df, depots, orders_df, late_penalty=100.0):
     """
     Run optimization for each parameter combination and store results.
     
@@ -235,6 +235,7 @@ def run_parameter_tuning(combinations_df, exact_model_cost, model_inputs, distan
                 model_parameters=params_df,
                 distances_df=distances_df,
                 depots=depots,
+                orders_df=orders_df,
                 late_penalty=late_penalty
             )
             

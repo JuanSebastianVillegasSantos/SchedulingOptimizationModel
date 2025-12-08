@@ -21,6 +21,7 @@ class CapacitatedTimeWindowACO:
         model_parameters: pd.DataFrame,
         distances_df: pd.DataFrame,
         depots: List[str],
+        orders_df: pd.DataFrame,
         late_penalty: float = 100.0
     ):
         """
@@ -31,6 +32,7 @@ class CapacitatedTimeWindowACO:
             model_parameters: Contains ACO params, vehicle capacity
             distances_df: Contains origin-destination pairs with costs and travel times
             depots: List of depot locations
+            orders_df: Raw dataframe of orders from the interface
             late_penalty: Cost penalty for each late arrival
         """
         print("\n" + "="*70)
@@ -41,6 +43,7 @@ class CapacitatedTimeWindowACO:
         self.model_parameters = model_parameters.copy()
         self.distances_df = distances_df.copy()
         self.depots = depots
+        self.orders_df = orders_df.copy()
         self.late_penalty = late_penalty
         
         # For backwards compatibility, keep self.depot as the first depot
@@ -204,76 +207,45 @@ class CapacitatedTimeWindowACO:
                 print(f"  ⚠ WARNING: {len(unreachable)} locations unreachable from depot '{depot_loc}'")
     
     def _build_orders(self):
-        """Build orders structure - each order is indivisible and assigned to one vehicle."""
-        print("\n[3/4] Building orders...")
+        """Build orders structure from the raw orders_df, ensuring correct individual weights."""
+        print("\n[3/4] Building orders from raw orders dataframe...")
         
         self.orders = []
         self.orders_by_location = {loc: [] for loc in self.locations}
         self.orders_by_depot = {depot: [] for depot in self.depots}
         
-        order_id_counter = 0
-        for _, row in self.model_inputs.iterrows():
-            location = row['DestCityStateZip']
-            
-            if location not in self.loc_to_idx:
-                continue
-            
-            # Extract origin depot from model_inputs
-            origin_depot = row.get('OrigCityStateZip', None)
-            
-            # Skip depot rows (they don't have orders)
-            if location in self.depots:
-                continue
-            
-            # Validate origin depot
-            if origin_depot is None or origin_depot not in self.depots:
-                print(f"  ⚠ WARNING: Order at location '{location}' has invalid origin depot '{origin_depot}'. Skipping.")
-                continue
-            
-            # Get order IDs for this location
-            order_ids = row.get('OrderIds', [])
-            if not isinstance(order_ids, list):
-                if isinstance(order_ids, str):
-                    order_ids = [oid.strip() for oid in order_ids.split(',') if oid.strip()]
-                else:
-                    order_ids = []
-            
-            total_weight = row.get('TotalDemandWeight', 0)
-            
-            if len(order_ids) > 0:
-                # Split weight equally among orders
-                weight_per_order = total_weight / len(order_ids)
-                
-                for oid in order_ids:
-                    order = {
-                        'id': oid,
-                        'internal_id': order_id_counter,
-                        'location': location,
-                        'location_idx': self.loc_to_idx[location],
-                        'weight': weight_per_order,
-                        'origin_depot': origin_depot,
-                        'origin_depot_idx': self.loc_to_idx[origin_depot]
-                    }
-                    self.orders.append(order)
-                    self.orders_by_location[location].append(order)
-                    self.orders_by_depot[origin_depot].append(order)
-                    order_id_counter += 1
-            else:
-                # Create single order for this location
-                order = {
-                    'id': f'ORDER_{order_id_counter}',
-                    'internal_id': order_id_counter,
-                    'location': location,
-                    'location_idx': self.loc_to_idx[location],
-                    'weight': total_weight,
-                    'origin_depot': origin_depot,
-                    'origin_depot_idx': self.loc_to_idx[origin_depot]
-                }
-                self.orders.append(order)
-                self.orders_by_location[location].append(order)
-                self.orders_by_depot[origin_depot].append(order)
-                order_id_counter += 1
+        # Use a unique internal ID for each order
+        internal_id_counter = 0
         
+        for _, row in self.orders_df.iterrows():
+            order_id = row['OrderId']
+            location = row['DestCityStateZip']
+            origin_depot = row['OrigCityStateZip']
+            weight = row.get('Wt_GrossTot', 0)
+
+            # Validate that the location and depot exist in our network
+            if location not in self.loc_to_idx:
+                print(f"  ⚠ WARNING: Location '{location}' for OrderId '{order_id}' not in network. Skipping.")
+                continue
+            if origin_depot not in self.depots:
+                print(f"  ⚠ WARNING: Origin depot '{origin_depot}' for OrderId '{order_id}' is not a valid depot. Skipping.")
+                continue
+
+            order = {
+                'id': order_id,
+                'internal_id': internal_id_counter,
+                'location': location,
+                'location_idx': self.loc_to_idx[location],
+                'weight': weight,
+                'origin_depot': origin_depot,
+                'origin_depot_idx': self.loc_to_idx[origin_depot]
+            }
+            
+            self.orders.append(order)
+            self.orders_by_location[location].append(order)
+            self.orders_by_depot[origin_depot].append(order)
+            internal_id_counter += 1
+            
         print(f"  ✓ Total orders created: {len(self.orders)}")
         print(f"  ✓ Locations with orders: {sum(1 for orders in self.orders_by_location.values() if len(orders) > 0)}")
         
@@ -873,11 +845,28 @@ class CapacitatedTimeWindowACO:
             })
             
             # Process each stop from the detailed list
-            for seq_num, stop_detail in enumerate(route['stop_details'], start=2):
+            # First, determine the sequence of unique stops
+            stop_sequence_map = {}
+            unique_stop_counter = 2  # Start after depot
+            last_loc_idx = -1
+            for stop_detail in route['stop_details']:
+                loc_idx = stop_detail['dest_idx']
+                if loc_idx != last_loc_idx:
+                    # New unique stop location
+                    if loc_idx not in stop_sequence_map:
+                         stop_sequence_map[loc_idx] = unique_stop_counter
+                         unique_stop_counter += 1
+                last_loc_idx = loc_idx
+
+            # Now, create the rows using the determined sequence
+            for stop_detail in route['stop_details']:
                 order = stop_detail['order']
                 loc_idx = stop_detail['dest_idx']
                 loc_name = self.locations[loc_idx]
                 
+                # Get the correct sequence number for this stop location
+                seq_num = stop_sequence_map.get(loc_idx, -1) # Fallback to -1 if not found
+
                 # Get cost per mile from distances dataframe
                 cost_per_mile = 0.0
                 orig_key = self.locations[stop_detail['prev_idx']]

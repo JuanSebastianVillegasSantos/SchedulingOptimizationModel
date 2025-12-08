@@ -395,6 +395,7 @@ def run_optimization():
             model_parameters=parameters_df,
             distances_df=distances_df,
             depots=depots_list,
+            orders_df=orders_df,
             late_penalty=late_penalty
         )
 
@@ -483,7 +484,8 @@ def Tune_Model():
             model_inputs=model_inputs,
             distances_df=distances_df,
             base_parameters_df=parameters_df,
-            depots=depots_list
+            depots=depots_list,
+            orders_df=orders_df
         )
         
         # Display final results
