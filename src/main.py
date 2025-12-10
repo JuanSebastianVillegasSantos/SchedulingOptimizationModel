@@ -27,6 +27,7 @@ from src.dataProcessor import read_depots_list
 from src.OptimizationAlgorithm_NEW import CapacitatedTimeWindowACO
 from src.FineTunning_Algorithm import setup_parameter_grid, generate_parameter_combinations, run_parameter_tuning
 from src.FineTunning_Algorithm import generate_parameter_combinations
+from src.visualization import get_unique_locations_from_excel, read_results_sheet
 
 # Processing functions
 
@@ -631,13 +632,18 @@ def main():
         print("\nWhat would you like to do?")
         print("1. Run optimization")
         print("2. Tune model parameters")
-        choice = input("Enter your choice (1 or 2): ")
+        print("3. Get Unique Locations from Excel")
+        choice = input("Enter your choice (1, 2, or 3): ")
         
         success = False
         if choice == '1':
             success = run_optimization()
         elif choice == '2':
             success = Tune_Model()
+        elif choice == '3':
+            locations_df, file_path, success = get_unique_locations_from_excel()
+            if success:
+                read_results_sheet(file_path)
         else:
             print("Invalid choice. Exiting.")
             success = False
