@@ -27,7 +27,7 @@ from src.dataProcessor import read_depots_list
 from src.OptimizationAlgorithm_NEW import CapacitatedTimeWindowACO
 from src.FineTunning_Algorithm import setup_parameter_grid, generate_parameter_combinations, run_parameter_tuning
 from src.FineTunning_Algorithm import generate_parameter_combinations
-from src.visualization import get_unique_locations_from_excel, read_results_sheet
+from src.visualization import get_unique_locations_from_excel, read_results_sheet, join_locations_and_results, create_route_map
 
 # Processing functions
 
@@ -632,7 +632,7 @@ def main():
         print("\nWhat would you like to do?")
         print("1. Run optimization")
         print("2. Tune model parameters")
-        print("3. Get Unique Locations from Excel")
+        print("3. Create and Display Route Map")
         choice = input("Enter your choice (1, 2, or 3): ")
         
         success = False
@@ -641,9 +641,13 @@ def main():
         elif choice == '2':
             success = Tune_Model()
         elif choice == '3':
-            locations_df, file_path, success = get_unique_locations_from_excel()
-            if success:
-                read_results_sheet(file_path)
+            locations_df, file_path, success_loc = get_unique_locations_from_excel()
+            if success_loc:
+                results_df, success_res = read_results_sheet(file_path)
+                if success_res:
+                    merged_df, success_join = join_locations_and_results(locations_df, results_df)
+                    if success_join:
+                        success = create_route_map(merged_df)
         else:
             print("Invalid choice. Exiting.")
             success = False
