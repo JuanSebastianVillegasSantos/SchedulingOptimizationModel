@@ -27,7 +27,7 @@ from src.dataProcessor import read_depots_list
 from src.OptimizationAlgorithm_NEW import CapacitatedTimeWindowACO
 from src.FineTunning_Algorithm import setup_parameter_grid, generate_parameter_combinations, run_parameter_tuning
 from src.FineTunning_Algorithm import generate_parameter_combinations
-from src.visualization import get_unique_locations_from_excel, read_results_sheet, join_locations_and_results, create_route_map
+import src.visualization as viz
 
 # Processing functions
 
@@ -641,13 +641,26 @@ def main():
         elif choice == '2':
             success = Tune_Model()
         elif choice == '3':
-            locations_df, file_path, success_loc = get_unique_locations_from_excel()
-            if success_loc:
-                results_df, success_res = read_results_sheet(file_path)
-                if success_res:
-                    merged_df, success_join = join_locations_and_results(locations_df, results_df)
-                    if success_join:
-                        success = create_route_map(merged_df)
+            # Use visualization module functions to avoid hard import failures
+            if not hasattr(viz, 'get_unique_locations_from_excel'):
+                print("ERROR: visualization.get_unique_locations_from_excel not found")
+            else:
+                locations_df, file_path, success_loc = viz.get_unique_locations_from_excel()
+                if success_loc:
+                    if not hasattr(viz, 'read_results_sheet'):
+                        print("ERROR: visualization.read_results_sheet not found")
+                    else:
+                        results_df, success_res = viz.read_results_sheet(file_path)
+                        if success_res:
+                            if not hasattr(viz, 'join_locations_and_results'):
+                                print("ERROR: visualization.join_locations_and_results not found")
+                            else:
+                                merged_df, success_join = viz.join_locations_and_results(locations_df, results_df)
+                                if success_join:
+                                    if not hasattr(viz, 'create_route_map'):
+                                        print("ERROR: visualization.create_route_map not found")
+                                    else:
+                                        success = viz.create_route_map(merged_df)
         else:
             print("Invalid choice. Exiting.")
             success = False
