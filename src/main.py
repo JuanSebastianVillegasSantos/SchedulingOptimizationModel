@@ -647,20 +647,25 @@ def main():
             else:
                 locations_df, file_path, success_loc = viz.get_unique_locations_from_excel()
                 if success_loc:
-                    if not hasattr(viz, 'read_results_sheet'):
-                        print("ERROR: visualization.read_results_sheet not found")
+                    # New dual-map flow: read Results and RSL_Routing and render side-by-side
+                    if not hasattr(viz, 'read_sheet'):
+                        print("ERROR: visualization.read_sheet not found")
+                    elif not hasattr(viz, 'join_locations_and_results'):
+                        print("ERROR: visualization.join_locations_and_results not found")
+                    elif not hasattr(viz, 'create_dual_route_map'):
+                        print("ERROR: visualization.create_dual_route_map not found")
                     else:
-                        results_df, success_res = viz.read_results_sheet(file_path)
-                        if success_res:
-                            if not hasattr(viz, 'join_locations_and_results'):
-                                print("ERROR: visualization.join_locations_and_results not found")
-                            else:
-                                merged_df, success_join = viz.join_locations_and_results(locations_df, results_df)
-                                if success_join:
-                                    if not hasattr(viz, 'create_route_map'):
-                                        print("ERROR: visualization.create_route_map not found")
-                                    else:
-                                        success = viz.create_route_map(merged_df)
+                        results_df, ok_results = viz.read_sheet(file_path, "Results")
+                        routing_df, ok_routing = viz.read_sheet(file_path, "RSL_Routing")
+
+                        if ok_results and ok_routing:
+                            merged_results, ok_mr = viz.join_locations_and_results(locations_df, results_df)
+                            merged_routing, ok_rt = viz.join_locations_and_results(locations_df, routing_df)
+
+                            if ok_mr and ok_rt:
+                                success = viz.create_dual_route_map(merged_results, merged_routing)
+                        else:
+                            print("ERROR: Could not read one or both sheets (Results, RSL_Routing)")
         else:
             print("Invalid choice. Exiting.")
             success = False

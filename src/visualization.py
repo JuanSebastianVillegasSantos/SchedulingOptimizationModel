@@ -2,7 +2,7 @@ import pandas as pd
 import tkinter as tk
 from tkinter import filedialog
 import folium # type: ignore
-from folium.plugins import TagFilterButton # type: ignore
+from folium.plugins import TagFilterButton, DualMap # type: ignore
 import os
 import webbrowser
 
@@ -111,6 +111,33 @@ def read_results_sheet(file_path):
         print(f"An unexpected error occurred: {e}")
         return pd.DataFrame(), False
 
+def read_sheet(file_path: str, sheet_name: str):
+    """Generic helper to read a sheet and report basic info."""
+    if not file_path:
+        print(f"No file path provided to read '{sheet_name}' sheet.")
+        return pd.DataFrame(), False
+
+    print(f"\nReading '{sheet_name}' sheet from: {file_path}")
+
+    try:
+        df = pd.read_excel(file_path, sheet_name=sheet_name, engine='openpyxl')
+        print(f"\n--- {sheet_name} Sheet Data ---")
+        print(df)
+        print(f"\nFound {len(df)} rows in the '{sheet_name}' sheet.")
+        return df, True
+    except FileNotFoundError:
+        print(f"Error: The file '{file_path}' was not found.")
+        return pd.DataFrame(), False
+    except ValueError as e:
+        if f"Worksheet named '{sheet_name}' not found" in str(e):
+            print(f"Error: A sheet named '{sheet_name}' was not found in the selected Excel file.")
+        else:
+            print(f"An unexpected error occurred: {e}")
+        return pd.DataFrame(), False
+    except Exception as e:
+        print(f"An unexpected error occurred: {e}")
+        return pd.DataFrame(), False
+
 def join_locations_and_results(unique_locations_df, results_df):
     """
     Performs a left join on the results_df with the unique_locations_df to add
@@ -163,30 +190,17 @@ def join_locations_and_results(unique_locations_df, results_df):
         print(f"An unexpected error occurred during the join: {e}")
         return pd.DataFrame(), False
 
-def create_route_map(merged_df):
-    """
-    Creates an interactive map with routes for each vehicle using Folium,
-    with TagFilterButton plugin to filter by depot and vehicle_id.
-
-    Args:
-        merged_df (pd.DataFrame): DataFrame containing route data with coordinates.
-
-    Returns:
-        bool: True if the map was created successfully, False otherwise.
-    """
-    if merged_df.empty or 'Latitude' not in merged_df.columns or 'Longitude' not in merged_df.columns:
-        print("DataFrame is empty or missing coordinate columns. Cannot create map.")
+def _add_routes_to_map(map_obj, map_df):
+    """Add routes, stops, and tag filters to a Folium map instance."""
+    if map_df.empty or 'Latitude' not in map_df.columns or 'Longitude' not in map_df.columns:
+        print("DataFrame is empty or missing coordinate columns. Cannot create map layer.")
         return False
 
     # Drop any rows that don't have coordinates
-    map_df = merged_df.dropna(subset=['Latitude', 'Longitude'])
+    map_df = map_df.dropna(subset=['Latitude', 'Longitude'])
     if map_df.empty:
         print("No data with valid coordinates available to map.")
         return False
-
-    # Initialize map centered on the average coordinates
-    map_center = [map_df['Latitude'].mean(), map_df['Longitude'].mean()]
-    route_map = folium.Map(location=map_center, zoom_start=5)
 
     # Validate required columns for filtering
     if 'depot' not in map_df.columns:
@@ -196,12 +210,11 @@ def create_route_map(merged_df):
         print("Error: 'vehicle_id' column not found in the DataFrame. Cannot filter by vehicle.")
         return False
 
-    # Generate a list of colors for the routes
+    # High-contrast palette to avoid barely visible lines
     colors = [
-        'blue', 'red', 'green', 'purple', 'orange', 'darkred',
-        'lightred', 'beige', 'darkblue', 'darkgreen', 'cadetblue',
-        'darkpurple', 'pink', 'lightblue', 'lightgreen',
-        'gray', 'black', 'lightgray'
+        '#1f77b4', '#d62728', '#2ca02c', '#9467bd', '#ff7f0e', '#8c564b',
+        '#e377c2', '#7f7f7f', '#bcbd22', '#17becf', '#393b79', '#637939',
+        '#8c6d31', '#843c39', '#7b4173', '#5254a3', '#6b6ecf', '#9c9ede'
     ]
 
     vehicle_ids = map_df['vehicle_id'].unique()
@@ -209,7 +222,6 @@ def create_route_map(merged_df):
     # Build tag lists for TagFilterButton
     unique_depots = sorted(map_df['depot'].astype(str).unique().tolist())
     unique_vehicles = sorted(map_df['vehicle_id'].astype(str).unique().tolist())
-    all_tags = [f"Depot: {d}" for d in unique_depots] + [f"Vehicle: {v}" for v in unique_vehicles]
 
     # Create FeatureGroups for each vehicle route with tags
     for i, vehicle_id in enumerate(vehicle_ids):
@@ -231,7 +243,7 @@ def create_route_map(merged_df):
             weight=2.5,
             opacity=1,
             tags=route_tags
-        ).add_to(route_map)
+        ).add_to(map_obj)
 
         # Stop markers with tags
         for _, stop in vehicle_route_df.iterrows():
@@ -255,31 +267,96 @@ def create_route_map(merged_df):
                 fill_opacity=0.9,
                 popup=popup,
                 tags=route_tags
-            ).add_to(route_map)
+            ).add_to(map_obj)
 
     # Add two separate TagFilterButton controls - one for depots, one for vehicles
     try:
         depot_tags = [f"Depot: {d}" for d in unique_depots]
         vehicle_tags = [f"Vehicle: {v}" for v in unique_vehicles]
         
-        # First filter button for depots
         TagFilterButton(
             depot_tags,
             clear_text='Clear Depot Filter',
             filter_on_every_click=True
-        ).add_to(route_map)
+        ).add_to(map_obj)
         
-        # Second filter button for vehicles
         TagFilterButton(
             vehicle_tags,
             clear_text='Clear Vehicle Filter',
             filter_on_every_click=True
-        ).add_to(route_map)
+        ).add_to(map_obj)
     except Exception as e:
         print(f"Warning: Could not add TagFilterButton: {e}")
 
+    return True
+
+def create_dual_route_map(results_df, routing_df):
+    """Create a dual (side-by-side) map for Results and RSL_Routing sheets."""
+    if results_df.empty and routing_df.empty:
+        print("Both input DataFrames are empty; nothing to plot.")
+        return False
+
+    combined = pd.concat([results_df, routing_df], ignore_index=True)
+    if combined.empty or 'Latitude' not in combined.columns or 'Longitude' not in combined.columns:
+        print("No valid coordinates available to plot.")
+        return False
+    combined = combined.dropna(subset=['Latitude', 'Longitude'])
+    if combined.empty:
+        print("No valid coordinates available to plot.")
+        return False
+
+    map_center = [combined['Latitude'].mean(), combined['Longitude'].mean()]
+    dual_map = DualMap(location=map_center, zoom_start=5)
+
+    if not results_df.empty:
+        _add_routes_to_map(dual_map.m1, results_df)
+    else:
+        print("Results sheet is empty or missing; left map will be blank.")
+
+    if not routing_df.empty:
+        _add_routes_to_map(dual_map.m2, routing_df)
+    else:
+        print("RSL_Routing sheet is empty or missing; right map will be blank.")
+
     try:
-        # Save the map to an HTML file
+        current_dir = os.path.dirname(__file__)
+        root_dir = os.path.dirname(current_dir)
+        output_dir = os.path.join(root_dir, "results", "Execution_Results")
+        os.makedirs(output_dir, exist_ok=True)
+        
+        map_filename = "route_map_dual_results_vs_rsl_routing.html"
+        map_path = os.path.join(output_dir, map_filename)
+        
+        dual_map.save(map_path)
+        
+        print(f"\n--- Dual Route Map Created ---")
+        print("Left: Results sheet | Right: RSL_Routing sheet")
+        print(f"Map saved successfully to: {map_path}")
+        
+        webbrowser.open(f'file://{os.path.realpath(map_path)}')
+        
+        return True
+    except Exception as e:
+        print(f"An error occurred while saving the dual map: {e}")
+        return False
+
+def create_route_map(merged_df):
+    """Single map creator (legacy)."""
+    if merged_df.empty or 'Latitude' not in merged_df.columns or 'Longitude' not in merged_df.columns:
+        print("DataFrame is empty or missing coordinate columns. Cannot create map.")
+        return False
+
+    map_df = merged_df.dropna(subset=['Latitude', 'Longitude'])
+    if map_df.empty:
+        print("No data with valid coordinates available to map.")
+        return False
+
+    map_center = [map_df['Latitude'].mean(), map_df['Longitude'].mean()]
+    route_map = folium.Map(location=map_center, zoom_start=5)
+
+    _add_routes_to_map(route_map, map_df)
+
+    try:
         current_dir = os.path.dirname(__file__)
         root_dir = os.path.dirname(current_dir)
         output_dir = os.path.join(root_dir, "results", "Execution_Results")
@@ -296,7 +373,6 @@ def create_route_map(merged_df):
         webbrowser.open(f'file://{os.path.realpath(map_path)}')
         
         return True
-
     except Exception as e:
         print(f"An error occurred while saving the map: {e}")
         return False
@@ -306,8 +382,12 @@ if __name__ == "__main__":
     unique_locations_df, file_path, success = get_unique_locations_from_excel()
 
     if success:
-        # If the first function was successful, use the same file path
-        # to read the 'Results' sheet.
-        results_df, _ = read_results_sheet(file_path)
-        merged_df, _ = join_locations_and_results(unique_locations_df, results_df)
-        create_route_map(merged_df)
+        # Read both sheets: Results (current) and RSL_Routing (comparison)
+        results_df, _ = read_sheet(file_path, "Results")
+        rsl_routing_df, _ = read_sheet(file_path, "RSL_Routing")
+
+        merged_results_df, _ = join_locations_and_results(unique_locations_df, results_df)
+        merged_rsl_df, _ = join_locations_and_results(unique_locations_df, rsl_routing_df)
+
+        # Create dual map side-by-side
+        create_dual_route_map(merged_results_df, merged_rsl_df)
