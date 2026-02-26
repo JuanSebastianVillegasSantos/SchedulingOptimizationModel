@@ -203,24 +203,24 @@ def _add_routes_to_map(map_obj, map_df):
         return False
 
     # Validate required columns for filtering
-    if 'depot' not in map_df.columns:
-        print("Error: 'depot' column not found in the DataFrame. Cannot filter by depot.")
+    if 'Depot' not in map_df.columns:
+        print("Error: 'Depot' column not found in the DataFrame. Cannot filter by Depot.")
         return False
     if 'vehicle_id' not in map_df.columns:
         print("Error: 'vehicle_id' column not found in the DataFrame. Cannot filter by vehicle.")
         return False
 
-    # High-contrast palette to avoid barely visible lines
     colors = [
-        '#1f77b4', '#d62728', '#2ca02c', '#9467bd', '#ff7f0e', '#8c564b',
-        '#e377c2', '#7f7f7f', '#bcbd22', '#17becf', '#393b79', '#637939',
-        '#8c6d31', '#843c39', '#7b4173', '#5254a3', '#6b6ecf', '#9c9ede'
+        'blue', 'red', 'green', 'purple', 'orange', 'darkred',
+        'lightred', 'beige', 'darkblue', 'darkgreen', 'cadetblue',
+        'darkpurple', 'pink', 'lightblue', 'lightgreen',
+        'gray', 'black', 'lightgray'
     ]
 
     vehicle_ids = map_df['vehicle_id'].unique()
 
     # Build tag lists for TagFilterButton
-    unique_depots = sorted(map_df['depot'].astype(str).unique().tolist())
+    unique_depots = sorted(map_df['Depot'].astype(str).unique().tolist())
     unique_vehicles = sorted(map_df['vehicle_id'].astype(str).unique().tolist())
 
     # Create FeatureGroups for each vehicle route with tags
@@ -229,7 +229,7 @@ def _add_routes_to_map(map_obj, map_df):
         if vehicle_route_df.empty:
             continue
 
-        route_depot = str(vehicle_route_df['depot'].iloc[0])
+        route_depot = str(vehicle_route_df['Depot'].iloc[0])
         route_color = colors[i % len(colors)]
         route_points = vehicle_route_df[['Latitude', 'Longitude']].values.tolist()
 
@@ -248,7 +248,7 @@ def _add_routes_to_map(map_obj, map_df):
         # Stop markers with tags
         for _, stop in vehicle_route_df.iterrows():
             popup_html = f"""
-            <b>Depot:</b> {stop['depot']}<br>
+            <b>Depot:</b> {stop['Depot']}<br>
             <b>Vehicle:</b> {stop['vehicle_id']}<br>
             <b>Sequence:</b> {stop['sequence']}<br>
             <b>Location:</b> {stop['location']}<br>
@@ -269,7 +269,7 @@ def _add_routes_to_map(map_obj, map_df):
                 tags=route_tags
             ).add_to(map_obj)
 
-    # Add two separate TagFilterButton controls - one for depots, one for vehicles
+    # Add two separate TagFilterButton controls - one for Depots, one for vehicles
     try:
         depot_tags = [f"Depot: {d}" for d in unique_depots]
         vehicle_tags = [f"Vehicle: {v}" for v in unique_vehicles]
